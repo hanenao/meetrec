@@ -6,6 +6,8 @@
     <string>ja</string>
     <key>CFBundleExecutable</key>
     <string>MeetRec</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>com.hanenao.meetrec</string>
     <key>CFBundleInfoDictionaryVersion</key>

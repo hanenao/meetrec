@@ -23,6 +23,9 @@ mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}"
 
 cp "${EXEC_PATH}" "${MACOS_DIR}/${APP_NAME}"
 cp "Resources/Info.plist" "${CONTENTS_DIR}/Info.plist"
+if [[ -f "Resources/AppIcon.icns" ]]; then
+    cp "Resources/AppIcon.icns" "${RESOURCES_DIR}/AppIcon.icns"
+fi
 
 # Copy SwiftPM resource bundles if any exist
 for bundle in "${BIN_DIR}"/*.bundle; do
