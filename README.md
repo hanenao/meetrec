@@ -13,7 +13,7 @@ Zoom / Google Meet / Teams 等のオンライン会議において、**会議ボ
 - **カスタム語彙辞書**: プロジェクト名・専門用語の単語ブースト（`Haas` の読み指定対応）＋全エンジン共通の誤認識エイリアス補正
 - **省計算ローカル話者分離＋声紋メモリ**: システム音声側のみに `FluidAudio`（`pyannote` + `WeSpeaker` / CoreML）を適用。話者リネーム・ワンクリック話者マージに加え、リネームした話者の声紋 Embedding をローカル学習して次回以降の会議で自動ラベル付け
 - **MacBook Air フレンドリー**: 会議中は低負荷録音のみ。終了後に `STT → メモリ解放 → 話者分離 → メモリ解放 → LLM` の逐次パイプラインで実行
-- **ハイブリッド議事録整形 & Obsidian 連携**: OpenAI 互換 API（BYOK クラウド + Ollama / LM Studio、`enable_thinking: false` 対応）、カスタムテンプレート、API キー不要の「プロンプト付きワンクリックコピー」、Obsidian Vault への個別 `.md` 書き出し／デイリーノート自動追記
+- **ハイブリッド議事録整形 & Obsidian 連携**: Anthropic Claude 公式 API（Messages API）＋ OpenAI 互換 API（OpenAI / Gemini / OpenRouter / Ollama / LM Studio、`enable_thinking: false` 対応）、カスタムテンプレート、API キー不要の「プロンプト付きワンクリックコピー」、Obsidian Vault への個別 `.md` 書き出し／デイリーノート自動追記
 
 ## 動作環境
 

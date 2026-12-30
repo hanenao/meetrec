@@ -137,22 +137,41 @@ struct OnboardingView: View {
                 .font(.title2.weight(.bold))
 
             GroupBox {
-                HStack {
-                    Image(systemName: "memorychip")
-                        .font(.title2)
-                        .foregroundStyle(.blue)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("検出メモリ: \(memoryGB) GB — \(preset.title)")
-                            .font(.subheadline.weight(.semibold))
-                        Text(preset.recommendationSummary)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Image(systemName: "memorychip")
+                            .font(.title2)
+                            .foregroundStyle(.blue)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("検出メモリ: \(memoryGB) GB — \(preset.title)")
+                                .font(.subheadline.weight(.semibold))
+                            Text(preset.recommendationSummary)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button(appState.isBatchDownloadingModels ? "ダウンロード中..." : "推奨セットを一括 DL") {
+                            appState.downloadRecommendedModels()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(appState.isBatchDownloadingModels)
                     }
-                    Spacer()
-                    Button("推奨セットを一括 DL") {
-                        appState.downloadRecommendedModels()
+
+                    if appState.isBatchDownloadingModels || appState.batchDownloadStatusText != nil {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text(appState.batchDownloadStatusText ?? "")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                Spacer()
+                                Text("\(Int((appState.batchDownloadFraction * 100).rounded()))%")
+                                    .font(.caption2.monospacedDigit().weight(.semibold))
+                            }
+                            ProgressView(value: appState.batchDownloadFraction, total: 1.0)
+                                .progressViewStyle(.linear)
+                        }
                     }
-                    .buttonStyle(.borderedProminent)
                 }
                 .padding(6)
             }
@@ -239,10 +258,17 @@ struct ModelAssetRow: View {
                         .foregroundStyle(.secondary)
 
                     if case .downloading(let progress, let msg) = state {
-                        ProgressView(value: progress)
+                        HStack(spacing: 8) {
+                            ProgressView(value: max(0, min(1, progress)), total: 1.0)
+                                .progressViewStyle(.linear)
+                            Text("\(Int((max(0, min(1, progress)) * 100).rounded()))%")
+                                .font(.caption2.monospacedDigit().weight(.semibold))
+                                .frame(width: 36, alignment: .trailing)
+                        }
                         Text(msg)
                             .font(.caption2)
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     } else if case .failed(let err) = state {
                         Text(err)
                             .font(.caption2)

@@ -1,5 +1,6 @@
 import FluidAudio
 import Foundation
+import os
 import WhisperKit
 
 public enum ModelManagerError: Error, LocalizedError {
@@ -13,6 +14,32 @@ public enum ModelManagerError: Error, LocalizedError {
         case .missingSpeechCLI:
             return "先に「speech.cpp ランタイム」をインストールしてください。"
         }
+    }
+}
+
+/// Extracts percentage progress from CLI output chunks (curl, speech.cpp, etc.).
+public enum DownloadProgressParser {
+    /// Returns a normalized fraction in `0.0...1.0` if a percentage token (e.g. `42%`, `42.5%`) is present.
+    public static func parsePercentage(from text: String) -> Double? {
+        guard let regex = try? NSRegularExpression(pattern: #"(\d{1,3}(?:\.\d+)?)\s*%"#) else {
+            return nil
+        }
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        let matches = regex.matches(in: text, range: range)
+        guard let last = matches.last,
+              let numRange = Range(last.range(at: 1), in: text),
+              let pct = Double(text[numRange]),
+              pct >= 0, pct <= 100 else {
+            return nil
+        }
+        return pct / 100.0
+    }
+
+    /// Computes monotonic download fraction from observed disk growth against an estimated total byte size.
+    public static func diskGrowthFraction(deltaBytes: Int64, estimatedBytes: Int64) -> Double {
+        guard deltaBytes > 0, estimatedBytes > 0 else { return 0 }
+        let raw = Double(deltaBytes) / Double(estimatedBytes)
+        return max(0.01, min(0.98, raw))
     }
 }
 
@@ -114,50 +141,54 @@ public final class ModelManager: Sendable {
 
         switch asset.kind {
         case .speechCLI:
-            try await installSpeechCLI(progress: progress)
+            try await installSpeechCLI(asset: asset, progress: progress)
 
         case .sttSpeechCpp:
-            guard let binary = SpeechBinaryLocator.resolveBinaryURL(
-                overridePath: binaryOverridePath,
-                appSupportRoot: store.rootDirectory
-            ) else {
-                throw ModelManagerError.missingSpeechCLI
-            }
-            progress?(0.15, "Hugging Face から \(asset.name) をダウンロード中...")
-            let output = try await SpeechCppEngine.runProcess(
-                executableURL: binary,
-                arguments: ["pull", asset.modelIdentifier],
-                environment: ["SPEECH_MODEL_DIR": speechModelsDirectory.path]
-            )
-            guard output.exitCode == 0 else {
-                throw ModelManagerError.installFailed(output.stderr.isEmpty ? output.stdout : output.stderr)
-            }
-            progress?(1.0, "ダウンロード完了")
+            try await downloadSpeechCppModel(asset: asset, binaryOverridePath: binaryOverridePath, progress: progress)
 
         case .sttParakeetFluidAudio:
-            progress?(0.1, "Hugging Face から Parakeet TDT v3 (CoreML / ANE) を取得中...")
-            _ = try await AsrModels.download(to: parakeetModelsDirectory, version: .v3)
+            progress?(0.02, "Hugging Face へ接続中（Parakeet TDT v3）...")
+            let maxSeen = OSAllocatedUnfairLock(initialState: 0.02)
+            _ = try await AsrModels.download(to: parakeetModelsDirectory, version: .v3) { dp in
+                let raw = max(0.02, min(0.99, dp.fractionCompleted))
+                let reported = maxSeen.withLock { current -> Double in
+                    if raw > current { current = raw }
+                    return current
+                }
+                let pct = Int((reported * 100).rounded())
+                progress?(reported, "Parakeet TDT v3 を取得中... (\(pct)%)")
+            }
             progress?(1.0, "ダウンロード完了")
 
         case .sttWhisperKit:
-            progress?(0.1, "Hugging Face から Whisper large-v3-turbo (CoreML) を取得中...")
-            let config = WhisperKitConfig(
-                model: asset.modelIdentifier,
-                downloadBase: whisperModelsDirectory,
-                verbose: false,
-                logLevel: .error,
-                prewarm: false,
-                load: false,
-                download: true
-            )
-            let kit = try await WhisperKit(config)
-            await kit.unloadModels()
+            progress?(0.02, "Hugging Face へ接続中（Whisper large-v3-turbo）...")
+            let maxSeen = OSAllocatedUnfairLock(initialState: 0.02)
+            _ = try await WhisperKit.download(
+                variant: asset.modelIdentifier,
+                downloadBase: whisperModelsDirectory
+            ) { p in
+                let raw = max(0.02, min(0.99, p.fractionCompleted))
+                let reported = maxSeen.withLock { current -> Double in
+                    if raw > current { current = raw }
+                    return current
+                }
+                let pct = Int((reported * 100).rounded())
+                progress?(reported, "Whisper large-v3-turbo をダウンロード中... (\(pct)%)")
+            }
             progress?(1.0, "ダウンロード完了")
 
         case .diarizationFluidAudio:
-            progress?(0.1, "Hugging Face から話者分離 CoreML モデルを取得中...")
-            let diarizer = OfflineDiarizerManager()
-            try await diarizer.prepareModels(directory: fluidAudioModelsDirectory)
+            progress?(0.02, "Hugging Face へ接続中（Pyannote + WeSpeaker）...")
+            let maxSeen = OSAllocatedUnfairLock(initialState: 0.02)
+            _ = try await OfflineDiarizerModels.load(from: fluidAudioModelsDirectory) { dp in
+                let raw = max(0.02, min(0.99, dp.fractionCompleted))
+                let reported = maxSeen.withLock { current -> Double in
+                    if raw > current { current = raw }
+                    return current
+                }
+                let pct = Int((reported * 100).rounded())
+                progress?(reported, "話者分離 CoreML モデルを準備中... (\(pct)%)")
+            }
             progress?(1.0, "ダウンロード完了")
         }
     }
@@ -185,7 +216,6 @@ public final class ModelManager: Sendable {
                 try? proc.run()
                 proc.waitUntilExit()
             }
-            // Fallback cleanup by matching directory name
             for url in matchingSpeechModelDirectories(modelIdentifier: asset.modelIdentifier) {
                 try? fm.removeItem(at: url)
             }
@@ -207,8 +237,110 @@ public final class ModelManager: Sendable {
         }
     }
 
-    private func installSpeechCLI(progress: (@Sendable (Double, String) -> Void)?) async throws {
-        progress?(0.1, "speech.cpp インストーラを取得・実行中...")
+    // MARK: - speech.cpp Model & CLI Download with Real-time Progress
+
+    private func downloadSpeechCppModel(
+        asset: ModelAsset,
+        binaryOverridePath: String?,
+        progress: (@Sendable (Double, String) -> Void)?
+    ) async throws {
+        guard let binary = SpeechBinaryLocator.resolveBinaryURL(
+            overridePath: binaryOverridePath,
+            appSupportRoot: store.rootDirectory
+        ) else {
+            throw ModelManagerError.missingSpeechCLI
+        }
+
+        let targetDir = speechModelsDirectory
+        let baselineBytes = Self.fileOrDirectorySize(at: targetDir)
+        let estimatedBytes = max(1, asset.estimatedBytes)
+        let progressState = OSAllocatedUnfairLock(initialState: 0.03)
+
+        progress?(0.03, "Hugging Face から \(asset.name) を取得開始...")
+
+        // Monitor real byte growth in SPEECH_MODEL_DIR so progress updates smoothly even when CLI output is non-TTY.
+        let watcher = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(350))
+                if Task.isCancelled { break }
+                let currentBytes = Self.fileOrDirectorySize(at: targetDir)
+                let delta = max(0, currentBytes - baselineBytes)
+                if delta > 0 {
+                    let frac = DownloadProgressParser.diskGrowthFraction(
+                        deltaBytes: delta,
+                        estimatedBytes: estimatedBytes
+                    )
+                    let reported = progressState.withLock { current -> Double in
+                        if frac > current { current = frac }
+                        return current
+                    }
+                    let dlStr = Self.formatByteCount(delta)
+                    let estStr = Self.formatByteCount(estimatedBytes)
+                    let pct = Int((reported * 100).rounded())
+                    progress?(reported, "ダウンロード中: \(dlStr) / 約 \(estStr) (\(pct)%)")
+                }
+            }
+        }
+        defer { watcher.cancel() }
+
+        let output = try await SpeechCppEngine.runProcess(
+            executableURL: binary,
+            arguments: ["pull", asset.modelIdentifier],
+            environment: ["SPEECH_MODEL_DIR": targetDir.path]
+        ) { chunk in
+            if let parsed = DownloadProgressParser.parsePercentage(from: chunk) {
+                let clamped = max(0.03, min(0.99, parsed))
+                let reported = progressState.withLock { current -> Double in
+                    if clamped > current { current = clamped }
+                    return current
+                }
+                let pct = Int((reported * 100).rounded())
+                progress?(reported, "Hugging Face からダウンロード中... (\(pct)%)")
+            }
+        }
+
+        watcher.cancel()
+        guard output.exitCode == 0 else {
+            throw ModelManagerError.installFailed(output.stderr.isEmpty ? output.stdout : output.stderr)
+        }
+        progress?(1.0, "ダウンロード完了")
+    }
+
+    private func installSpeechCLI(
+        asset: ModelAsset,
+        progress: (@Sendable (Double, String) -> Void)?
+    ) async throws {
+        progress?(0.05, "speech.cpp インストーラを取得中...")
+
+        let shareDir = URL(fileURLWithPath: (NSHomeDirectory() as NSString).appendingPathComponent(".local/share/speech.cpp"))
+        let baselineBytes = Self.fileOrDirectorySize(at: shareDir)
+        let progressState = OSAllocatedUnfairLock(initialState: 0.05)
+
+        let watcher = Task {
+            var tick = 0
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(400))
+                if Task.isCancelled { break }
+                tick += 1
+                let currentBytes = Self.fileOrDirectorySize(at: shareDir)
+                let delta = max(0, currentBytes - baselineBytes)
+                let diskFrac = delta > 0
+                    ? DownloadProgressParser.diskGrowthFraction(deltaBytes: delta, estimatedBytes: max(1, asset.estimatedBytes))
+                    : min(0.85, 0.08 + Double(tick) * 0.04)
+
+                let reported = progressState.withLock { current -> Double in
+                    if diskFrac > current { current = diskFrac }
+                    return current
+                }
+                let pct = Int((reported * 100).rounded())
+                let msg = delta > 0
+                    ? "speech.cpp ランタイムを展開・検証中... (\(pct)%)"
+                    : "speech.cpp ランタイムをダウンロード中... (\(pct)%)"
+                progress?(reported, msg)
+            }
+        }
+        defer { watcher.cancel() }
+
         let script = """
         set -euo pipefail
         curl -fsSL https://raw.githubusercontent.com/nyosegawa/speech.cpp/main/install.sh | sh -s -- --no-modify-path
@@ -216,12 +348,30 @@ public final class ModelManager: Sendable {
         let result = try await SpeechCppEngine.runProcess(
             executableURL: URL(fileURLWithPath: "/bin/sh"),
             arguments: ["-c", script]
-        )
+        ) { chunk in
+            if let parsed = DownloadProgressParser.parsePercentage(from: chunk) {
+                let clamped = max(0.08, min(0.95, parsed))
+                let reported = progressState.withLock { current -> Double in
+                    if clamped > current { current = clamped }
+                    return current
+                }
+                let pct = Int((reported * 100).rounded())
+                progress?(reported, "speech.cpp ランタイムを取得中... (\(pct)%)")
+            } else {
+                let clean = chunk.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !clean.isEmpty {
+                    let current = progressState.withLock { $0 }
+                    let lastLine = clean.split(whereSeparator: \.isNewline).last.map(String.init) ?? clean
+                    progress?(current, String(lastLine.prefix(80)))
+                }
+            }
+        }
+
+        watcher.cancel()
         guard result.exitCode == 0 else {
             throw ModelManagerError.installFailed(result.stderr.isEmpty ? result.stdout : result.stderr)
         }
 
-        // Symlink ~/.local/bin/speech into MeetRec's managed bin directory for reliable lookup
         let localBin = URL(fileURLWithPath: (NSHomeDirectory() as NSString).appendingPathComponent(".local/bin/speech"))
         let managedBin = store.binDirectory.appendingPathComponent("speech")
         let fm = FileManager.default
@@ -262,7 +412,6 @@ public final class ModelManager: Sendable {
         return items.filter { url in
             let lower = url.lastPathComponent.lowercased()
             if lower.contains(needle) { return true }
-            // Also inspect filenames inside subdirectory (speech.cpp stores <owner>--<repo>/<sha>/<file>.gguf)
             if let enumerator = fm.enumerator(at: url, includingPropertiesForKeys: nil) {
                 for case let child as URL in enumerator {
                     if child.lastPathComponent.lowercased().contains(needle) {

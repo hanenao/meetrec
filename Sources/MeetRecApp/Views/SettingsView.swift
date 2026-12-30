@@ -338,18 +338,36 @@ private struct LLMSettingsTab: View {
                 .frame(width: 210)
 
                 HStack {
-                    Button {
-                        let newProfile = LLMProfile(
-                            name: "カスタム API",
-                            baseURL: "https://api.openai.com/v1",
-                            model: "gpt-4.1-mini"
-                        )
-                        appState.settings.llmProfiles.append(newProfile)
-                        editingProfileID = newProfile.id
-                        appState.saveSettings()
+                    Menu {
+                        Button("Claude (Anthropic 公式 API) を追加") {
+                            let newProfile = LLMProfile(
+                                name: "Claude (Anthropic 公式)",
+                                providerType: .anthropic,
+                                baseURL: "https://api.anthropic.com/v1",
+                                model: "claude-sonnet-5-6",
+                                requiresAPIKey: true,
+                                maxTokens: 4096
+                            )
+                            appState.settings.llmProfiles.append(newProfile)
+                            editingProfileID = newProfile.id
+                            appState.saveSettings()
+                        }
+                        Button("OpenAI 互換 API を追加") {
+                            let newProfile = LLMProfile(
+                                name: "カスタム OpenAI 互換 API",
+                                providerType: .openAICompatible,
+                                baseURL: "https://api.openai.com/v1",
+                                model: "gpt-4.1-mini"
+                            )
+                            appState.settings.llmProfiles.append(newProfile)
+                            editingProfileID = newProfile.id
+                            appState.saveSettings()
+                        }
                     } label: {
                         Image(systemName: "plus")
                     }
+                    .menuStyle(.borderlessButton)
+                    .frame(width: 24)
 
                     Button {
                         guard let id = editingProfileID else { return }
@@ -371,6 +389,11 @@ private struct LLMSettingsTab: View {
                 Form {
                     Section("接続設定") {
                         TextField("プロファイル名", text: $appState.settings.llmProfiles[idx].name)
+                        Picker("API 形式", selection: $appState.settings.llmProfiles[idx].providerType) {
+                            ForEach(LLMProviderType.allCases) { type in
+                                Text(type.displayName).tag(type)
+                            }
+                        }
                         TextField("Base URL", text: $appState.settings.llmProfiles[idx].baseURL)
                         TextField("Model 名", text: $appState.settings.llmProfiles[idx].model)
                         Toggle("API Key が必要（クラウド BYOK）", isOn: $appState.settings.llmProfiles[idx].requiresAPIKey)
@@ -381,10 +404,19 @@ private struct LLMSettingsTab: View {
                     }
 
                     Section("推論制御・タイムアウト") {
-                        Toggle(
-                            "思考出力を無効化 (Qwen3 等向け enable_thinking: false)",
-                            isOn: $appState.settings.llmProfiles[idx].disableThinking
-                        )
+                        if profile.providerType == .anthropic {
+                            Stepper(
+                                "最大出力トークン数: \(appState.settings.llmProfiles[idx].maxTokens)",
+                                value: $appState.settings.llmProfiles[idx].maxTokens,
+                                in: 512...16384,
+                                step: 512
+                            )
+                        } else {
+                            Toggle(
+                                "思考出力を無効化 (Qwen3 等向け enable_thinking: false)",
+                                isOn: $appState.settings.llmProfiles[idx].disableThinking
+                            )
+                        }
                         Stepper(
                             "タイムアウト: \(Int(appState.settings.llmProfiles[idx].timeoutSeconds)) 秒",
                             value: $appState.settings.llmProfiles[idx].timeoutSeconds,

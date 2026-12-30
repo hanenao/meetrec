@@ -30,7 +30,11 @@ public protocol HTTPSessionProtocol: Sendable {
 
 extension URLSession: HTTPSessionProtocol {}
 
+/// Supports both OpenAI Chat Completions compatible APIs (OpenAI, Gemini, Ollama, LM Studio, OpenRouter, Groq)
+/// and Anthropic's native Claude Messages API (`/v1/messages`).
 public struct OpenAICompatibleClient: Sendable {
+    public static let anthropicAPIVersion = "2023-06-01"
+
     private let session: HTTPSessionProtocol
 
     public init(session: HTTPSessionProtocol = URLSession.shared) {
@@ -38,6 +42,32 @@ public struct OpenAICompatibleClient: Sendable {
     }
 
     public func buildChatRequest(
+        profile: LLMProfile,
+        apiKey: String?,
+        systemPrompt: String,
+        userPrompt: String,
+        maxTokensOverride: Int? = nil
+    ) throws -> URLRequest {
+        switch profile.providerType {
+        case .openAICompatible:
+            return try buildOpenAIRequest(
+                profile: profile,
+                apiKey: apiKey,
+                systemPrompt: systemPrompt,
+                userPrompt: userPrompt
+            )
+        case .anthropic:
+            return try buildAnthropicRequest(
+                profile: profile,
+                apiKey: apiKey,
+                systemPrompt: systemPrompt,
+                userPrompt: userPrompt,
+                maxTokensOverride: maxTokensOverride
+            )
+        }
+    }
+
+    private func buildOpenAIRequest(
         profile: LLMProfile,
         apiKey: String?,
         systemPrompt: String,
@@ -81,6 +111,45 @@ public struct OpenAICompatibleClient: Sendable {
         return request
     }
 
+    private func buildAnthropicRequest(
+        profile: LLMProfile,
+        apiKey: String?,
+        systemPrompt: String,
+        userPrompt: String,
+        maxTokensOverride: Int? = nil
+    ) throws -> URLRequest {
+        let endpoint = try anthropicMessagesURL(from: profile.baseURL)
+
+        let trimmedKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if profile.requiresAPIKey && trimmedKey.isEmpty {
+            throw LLMClientError.missingAPIKey(profileName: profile.name)
+        }
+
+        var payload: [String: Any] = [
+            "model": profile.model,
+            "max_tokens": max(64, maxTokensOverride ?? profile.maxTokens),
+            "messages": [
+                ["role": "user", "content": userPrompt],
+            ],
+        ]
+
+        let cleanSystem = systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanSystem.isEmpty {
+            payload["system"] = cleanSystem
+        }
+
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.timeoutInterval = max(15, profile.timeoutSeconds)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(Self.anthropicAPIVersion, forHTTPHeaderField: "anthropic-version")
+        if !trimmedKey.isEmpty {
+            request.setValue(trimmedKey, forHTTPHeaderField: "x-api-key")
+        }
+        request.httpBody = try JSONSerialization.data(withJSONObject: payload, options: [])
+        return request
+    }
+
     public func summarize(
         meeting: Meeting,
         template: PromptTemplate,
@@ -105,7 +174,7 @@ public struct OpenAICompatibleClient: Sendable {
             throw LLMClientError.httpError(statusCode: http.statusCode, body: body)
         }
 
-        let content = try Self.extractContent(from: data)
+        let content = try Self.extractContent(from: data, providerType: profile.providerType)
         let stripped = Self.stripThinkTags(content).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !stripped.isEmpty else {
             throw LLMClientError.emptyResponse
@@ -118,7 +187,8 @@ public struct OpenAICompatibleClient: Sendable {
             profile: profile,
             apiKey: apiKey,
             systemPrompt: "You are a connectivity check helper.",
-            userPrompt: "Reply with OK only."
+            userPrompt: "Reply with OK only.",
+            maxTokensOverride: 64
         )
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else {
@@ -128,7 +198,7 @@ public struct OpenAICompatibleClient: Sendable {
             let body = String(data: data, encoding: .utf8) ?? ""
             throw LLMClientError.httpError(statusCode: http.statusCode, body: body)
         }
-        let reply = try Self.extractContent(from: data)
+        let reply = try Self.extractContent(from: data, providerType: profile.providerType)
         return Self.stripThinkTags(reply).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
@@ -137,12 +207,26 @@ public struct OpenAICompatibleClient: Sendable {
         guard !trimmed.isEmpty, var url = URL(string: trimmed), url.scheme != nil, url.host != nil else {
             throw LLMClientError.invalidBaseURL(rawBaseURL)
         }
-        let path = url.path
-        if path.hasSuffix("/chat/completions") {
+        if url.path.hasSuffix("/chat/completions") {
             return url
         }
         url.appendPathComponent("chat")
         url.appendPathComponent("completions")
+        return url
+    }
+
+    public func anthropicMessagesURL(from rawBaseURL: String) throws -> URL {
+        let trimmed = rawBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, var url = URL(string: trimmed), url.scheme != nil, url.host != nil else {
+            throw LLMClientError.invalidBaseURL(rawBaseURL)
+        }
+        if url.path.hasSuffix("/messages") {
+            return url
+        }
+        if !url.path.hasSuffix("/v1") {
+            url.appendPathComponent("v1")
+        }
+        url.appendPathComponent("messages")
         return url
     }
 
@@ -157,21 +241,51 @@ public struct OpenAICompatibleClient: Sendable {
         let choices: [Choice]?
     }
 
-    public static func extractContent(from data: Data) throws -> String {
-        let decoded: ChatCompletionResponse
-        do {
-            decoded = try JSONDecoder().decode(ChatCompletionResponse.self, from: data)
-        } catch {
-            throw LLMClientError.decodingError(error.localizedDescription)
+    private struct AnthropicMessagesResponse: Decodable {
+        struct ContentBlock: Decodable {
+            let type: String
+            let text: String?
         }
-        guard let first = decoded.choices?.first else {
-            throw LLMClientError.emptyResponse
+        let content: [ContentBlock]?
+    }
+
+    public static func extractContent(
+        from data: Data,
+        providerType: LLMProviderType = .openAICompatible
+    ) throws -> String {
+        switch providerType {
+        case .openAICompatible:
+            let decoded: ChatCompletionResponse
+            do {
+                decoded = try JSONDecoder().decode(ChatCompletionResponse.self, from: data)
+            } catch {
+                throw LLMClientError.decodingError(error.localizedDescription)
+            }
+            guard let first = decoded.choices?.first else {
+                throw LLMClientError.emptyResponse
+            }
+            let text = first.message?.content ?? first.text ?? ""
+            if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                throw LLMClientError.emptyResponse
+            }
+            return text
+
+        case .anthropic:
+            let decoded: AnthropicMessagesResponse
+            do {
+                decoded = try JSONDecoder().decode(AnthropicMessagesResponse.self, from: data)
+            } catch {
+                throw LLMClientError.decodingError(error.localizedDescription)
+            }
+            let textParts = (decoded.content ?? [])
+                .filter { $0.type == "text" }
+                .compactMap(\.text)
+            let joined = textParts.joined(separator: "\n")
+            if joined.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                throw LLMClientError.emptyResponse
+            }
+            return joined
         }
-        let text = first.message?.content ?? first.text ?? ""
-        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            throw LLMClientError.emptyResponse
-        }
-        return text
     }
 
     /// Strips `<think>...</think>` blocks if a reasoning model emits them despite `enable_thinking: false`.

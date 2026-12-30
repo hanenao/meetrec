@@ -35,6 +35,9 @@ public final class AppState: ObservableObject {
     // Model & Voiceprint states
     @Published public private(set) var modelStates: [String: ModelInstallState] = [:]
     @Published public private(set) var totalModelBytes: Int64 = 0
+    @Published public private(set) var isBatchDownloadingModels: Bool = false
+    @Published public private(set) var batchDownloadStatusText: String?
+    @Published public private(set) var batchDownloadFraction: Double = 0
     @Published public private(set) var voiceprints: [VoiceprintRecord] = []
 
     // Phase 2: Auto-detected meeting banner
@@ -435,32 +438,53 @@ public final class AppState: ObservableObject {
     }
 
     public func downloadRecommendedModels() {
+        guard !isBatchDownloadingModels else { return }
         let preset = SystemMemoryAdvisor.recommendedPreset()
         let assets = ModelCatalog.recommendedAssets(for: preset)
         let overridePath = settings.speechBinaryPathOverride
         let manager = modelManager
 
+        isBatchDownloadingModels = true
+        batchDownloadFraction = 0
+        batchDownloadStatusText = "推奨モデルセットを確認中..."
+
         Task { [weak self] in
             guard let self else { return }
-            for asset in assets {
+            defer {
+                self.isBatchDownloadingModels = false
+            }
+
+            let totalCount = max(1, assets.count)
+            for (index, asset) in assets.enumerated() {
                 if case .installed = manager.inspectState(for: asset, binaryOverridePath: overridePath) {
+                    self.batchDownloadFraction = Double(index + 1) / Double(totalCount)
                     continue
                 }
-                self.modelStates[asset.id] = .downloading(progress: 0.05, message: "ダウンロード準備中...")
+                self.batchDownloadStatusText = "推奨セットを導入中 (\(index + 1)/\(totalCount)): \(asset.name)"
+                self.modelStates[asset.id] = .downloading(progress: 0.02, message: "ダウンロード準備中...")
                 do {
                     try await manager.download(asset: asset, binaryOverridePath: overridePath) { [weak self] p, msg in
                         Task { @MainActor in
-                            self?.modelStates[asset.id] = .downloading(progress: p, message: msg)
+                            guard let self else { return }
+                            self.modelStates[asset.id] = .downloading(progress: p, message: msg)
+                            let overall = (Double(index) + p) / Double(totalCount)
+                            self.batchDownloadFraction = max(self.batchDownloadFraction, min(1.0, overall))
+                            self.batchDownloadStatusText = "推奨セットを導入中 (\(index + 1)/\(totalCount)): \(asset.name) — \(msg)"
                         }
                     }
                     self.modelStates[asset.id] = manager.inspectState(for: asset, binaryOverridePath: overridePath)
+                    self.batchDownloadFraction = Double(index + 1) / Double(totalCount)
                 } catch {
                     self.modelStates[asset.id] = .failed(error.localizedDescription)
+                    self.batchDownloadStatusText = nil
                     self.errorMessage = error.localizedDescription
                     break
                 }
             }
             self.totalModelBytes = manager.totalInstalledBytes(binaryOverridePath: overridePath)
+            if self.batchDownloadFraction >= 0.99 {
+                self.batchDownloadStatusText = "推奨モデルセットの導入が完了しました。"
+            }
         }
     }
 

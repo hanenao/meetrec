@@ -184,7 +184,8 @@ public final class SpeechCppEngine: TranscriptionEngine, @unchecked Sendable {
     public static func runProcess(
         executableURL: URL,
         arguments: [String],
-        environment: [String: String] = [:]
+        environment: [String: String] = [:],
+        onOutputChunk: (@Sendable (String) -> Void)? = nil
     ) async throws -> ProcessOutput {
         try await withCheckedThrowingContinuation { continuation in
             let process = Process()
@@ -209,12 +210,18 @@ public final class SpeechCppEngine: TranscriptionEngine, @unchecked Sendable {
                 let chunk = handle.availableData
                 if !chunk.isEmpty {
                     stdoutLock.withLock { $0.append(chunk) }
+                    if let text = String(data: chunk, encoding: .utf8) {
+                        onOutputChunk?(text)
+                    }
                 }
             }
             stderrPipe.fileHandleForReading.readabilityHandler = { handle in
                 let chunk = handle.availableData
                 if !chunk.isEmpty {
                     stderrLock.withLock { $0.append(chunk) }
+                    if let text = String(data: chunk, encoding: .utf8) {
+                        onOutputChunk?(text)
+                    }
                 }
             }
 

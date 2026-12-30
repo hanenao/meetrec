@@ -88,35 +88,78 @@ public enum AutoExportMode: String, Codable, Sendable, CaseIterable, Identifiabl
     }
 }
 
+public enum LLMProviderType: String, Codable, Sendable, CaseIterable, Identifiable {
+    case openAICompatible
+    case anthropic
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .openAICompatible:
+            return "OpenAI 互換 API（OpenAI / Gemini / Ollama / LM Studio / OpenRouter）"
+        case .anthropic:
+            return "Anthropic Claude API（Messages API）"
+        }
+    }
+}
+
 public struct LLMProfile: Codable, Sendable, Identifiable, Equatable {
     public let id: UUID
     public var name: String
+    public var providerType: LLMProviderType
     public var baseURL: String
     public var model: String
     public var requiresAPIKey: Bool
     /// Disable reasoning / thinking output (e.g., Qwen3 `enable_thinking: false`).
     public var disableThinking: Bool
+    public var maxTokens: Int
     public var timeoutSeconds: TimeInterval
     public var temperature: Double
 
     public init(
         id: UUID = UUID(),
         name: String,
+        providerType: LLMProviderType = .openAICompatible,
         baseURL: String,
         model: String,
         requiresAPIKey: Bool = true,
         disableThinking: Bool = false,
+        maxTokens: Int = 4096,
         timeoutSeconds: TimeInterval = 180,
         temperature: Double = 0.2
     ) {
         self.id = id
         self.name = name
+        self.providerType = providerType
         self.baseURL = baseURL
         self.model = model
         self.requiresAPIKey = requiresAPIKey
         self.disableThinking = disableThinking
+        self.maxTokens = maxTokens
         self.timeoutSeconds = timeoutSeconds
         self.temperature = temperature
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(UUID.self, forKey: .id)
+        self.name = try c.decode(String.self, forKey: .name)
+        let decodedURL = try c.decode(String.self, forKey: .baseURL)
+        self.baseURL = decodedURL
+        if let decodedType = try c.decodeIfPresent(LLMProviderType.self, forKey: .providerType) {
+            self.providerType = decodedType
+        } else if decodedURL.lowercased().contains("anthropic.com") {
+            self.providerType = .anthropic
+        } else {
+            self.providerType = .openAICompatible
+        }
+        self.model = try c.decode(String.self, forKey: .model)
+        self.requiresAPIKey = try c.decodeIfPresent(Bool.self, forKey: .requiresAPIKey) ?? true
+        self.disableThinking = try c.decodeIfPresent(Bool.self, forKey: .disableThinking) ?? false
+        self.maxTokens = try c.decodeIfPresent(Int.self, forKey: .maxTokens) ?? 4096
+        self.timeoutSeconds = try c.decodeIfPresent(TimeInterval.self, forKey: .timeoutSeconds) ?? 180
+        self.temperature = try c.decodeIfPresent(Double.self, forKey: .temperature) ?? 0.2
     }
 
     public var keychainAccount: String {
@@ -141,6 +184,16 @@ public struct LLMProfile: Codable, Sendable, Identifiable, Equatable {
             requiresAPIKey: false,
             disableThinking: true,
             timeoutSeconds: 240
+        ),
+        LLMProfile(
+            id: UUID(uuidString: "11111111-1111-1111-1111-111111111106")!,
+            name: "Claude (Anthropic 公式 / BYOK)",
+            providerType: .anthropic,
+            baseURL: "https://api.anthropic.com/v1",
+            model: "claude-sonnet-5-6",
+            requiresAPIKey: true,
+            disableThinking: false,
+            maxTokens: 4096
         ),
         LLMProfile(
             id: UUID(uuidString: "11111111-1111-1111-1111-111111111103")!,

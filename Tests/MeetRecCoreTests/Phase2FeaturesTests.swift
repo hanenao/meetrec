@@ -161,4 +161,15 @@ struct Phase2FeaturesTests {
 
         #expect(MonitoredMeetingAppCatalog.match(bundleID: "com.apple.TextEdit") == nil)
     }
+
+    @Test("DownloadProgressParser extracts CLI percentages and computes disk growth fraction")
+    func downloadProgressParsing() {
+        #expect(DownloadProgressParser.parsePercentage(from: "Downloading 42% ...") == 0.42)
+        #expect(DownloadProgressParser.parsePercentage(from: "  12.5%   68.4% done") == 0.684)
+        #expect(DownloadProgressParser.parsePercentage(from: "no percent here") == nil)
+
+        #expect(DownloadProgressParser.diskGrowthFraction(deltaBytes: 0, estimatedBytes: 1000) == 0)
+        #expect(DownloadProgressParser.diskGrowthFraction(deltaBytes: 500, estimatedBytes: 1000) == 0.5)
+        #expect(DownloadProgressParser.diskGrowthFraction(deltaBytes: 2000, estimatedBytes: 1000) == 0.98)
+    }
 }

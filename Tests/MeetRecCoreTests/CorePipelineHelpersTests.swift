@@ -46,6 +46,47 @@ struct CorePipelineHelpersTests {
         #expect(json["think"] as? Bool == false)
     }
 
+    @Test("Builds Anthropic Claude Messages API request and extracts text blocks")
+    func buildsAnthropicClaudeRequestAndDecodesResponse() throws {
+        let client = OpenAICompatibleClient()
+        let profile = LLMProfile(
+            name: "Claude (Anthropic 公式 / BYOK)",
+            providerType: .anthropic,
+            baseURL: "https://api.anthropic.com/v1",
+            model: "claude-sonnet-5-6",
+            requiresAPIKey: true,
+            maxTokens: 4096
+        )
+
+        let req = try client.buildChatRequest(
+            profile: profile,
+            apiKey: "sk-ant-test-key",
+            systemPrompt: "議事録を作成してください",
+            userPrompt: "会議ログです"
+        )
+
+        #expect(req.url?.absoluteString == "https://api.anthropic.com/v1/messages")
+        #expect(req.value(forHTTPHeaderField: "x-api-key") == "sk-ant-test-key")
+        #expect(req.value(forHTTPHeaderField: "anthropic-version") == OpenAICompatibleClient.anthropicAPIVersion)
+        #expect(req.value(forHTTPHeaderField: "Authorization") == nil)
+
+        let body = try #require(req.httpBody)
+        let json = try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])
+        #expect(json["model"] as? String == "claude-sonnet-5-6")
+        #expect(json["max_tokens"] as? Int == 4096)
+        #expect(json["system"] as? String == "議事録を作成してください")
+        #expect(json["temperature"] == nil)
+
+        let responseJSON = """
+        {"id":"msg_123","type":"message","role":"assistant","content":[{"type":"thinking","thinking":"step by step"},{"type":"text","text":"### 決定事項\\n- Claude 直接連携を有効化"}]}
+        """
+        let extracted = try OpenAICompatibleClient.extractContent(
+            from: Data(responseJSON.utf8),
+            providerType: .anthropic
+        )
+        #expect(extracted == "### 決定事項\n- Claude 直接連携を有効化")
+    }
+
     @Test("Strips <think> tags from reasoning model responses")
     func stripsThinkTags() {
         let raw = "<think>internal reasoning\nline2</think>\n### 1. 概要\n決定しました。"
