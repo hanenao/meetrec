@@ -1,0 +1,185 @@
+import Foundation
+
+public enum LLMClientError: Error, LocalizedError {
+    case invalidBaseURL(String)
+    case missingAPIKey(profileName: String)
+    case httpError(statusCode: Int, body: String)
+    case emptyResponse
+    case decodingError(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidBaseURL(let raw):
+            return "Base URL が不正です: \(raw)"
+        case .missingAPIKey(let name):
+            return "プロファイル '\(name)' に API Key が設定されていません。"
+        case .httpError(let code, let body):
+            let snippet = String(body.prefix(400))
+            return "LLM API エラー (HTTP \(code)): \(snippet)"
+        case .emptyResponse:
+            return "LLM から空のレスポンスが返されました。推論モデル利用時は「思考出力を無効化 (enable_thinking: false)」を有効にして再試行してください。"
+        case .decodingError(let detail):
+            return "LLM レスポンスの解析に失敗しました: \(detail)"
+        }
+    }
+}
+
+public protocol HTTPSessionProtocol: Sendable {
+    func data(for request: URLRequest) async throws -> (Data, URLResponse)
+}
+
+extension URLSession: HTTPSessionProtocol {}
+
+public struct OpenAICompatibleClient: Sendable {
+    private let session: HTTPSessionProtocol
+
+    public init(session: HTTPSessionProtocol = URLSession.shared) {
+        self.session = session
+    }
+
+    public func buildChatRequest(
+        profile: LLMProfile,
+        apiKey: String?,
+        systemPrompt: String,
+        userPrompt: String
+    ) throws -> URLRequest {
+        let endpoint = try chatCompletionsURL(from: profile.baseURL)
+
+        let trimmedKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if profile.requiresAPIKey && trimmedKey.isEmpty {
+            throw LLMClientError.missingAPIKey(profileName: profile.name)
+        }
+
+        var messages: [[String: String]] = []
+        let cleanSystem = systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanSystem.isEmpty {
+            messages.append(["role": "system", "content": cleanSystem])
+        }
+        messages.append(["role": "user", "content": userPrompt])
+
+        var payload: [String: Any] = [
+            "model": profile.model,
+            "messages": messages,
+            "temperature": profile.temperature,
+            "stream": false,
+        ]
+
+        // Prevent reasoning models (Qwen3, DeepSeek-R1 style) from exhausting tokens or timing out
+        if profile.disableThinking {
+            payload["chat_template_kwargs"] = ["enable_thinking": false]
+            payload["think"] = false
+        }
+
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.timeoutInterval = max(15, profile.timeoutSeconds)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if !trimmedKey.isEmpty {
+            request.setValue("Bearer \(trimmedKey)", forHTTPHeaderField: "Authorization")
+        }
+        request.httpBody = try JSONSerialization.data(withJSONObject: payload, options: [])
+        return request
+    }
+
+    public func summarize(
+        meeting: Meeting,
+        template: PromptTemplate,
+        profile: LLMProfile,
+        apiKey: String?
+    ) async throws -> String {
+        let userPrompt = PromptTemplates.renderUserPrompt(template: template, meeting: meeting)
+        let request = try buildChatRequest(
+            profile: profile,
+            apiKey: apiKey,
+            systemPrompt: template.systemPrompt,
+            userPrompt: userPrompt
+        )
+
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw LLMClientError.decodingError("HTTP レスポンスではありません。")
+        }
+
+        guard (200...299).contains(http.statusCode) else {
+            let body = String(data: data, encoding: .utf8) ?? ""
+            throw LLMClientError.httpError(statusCode: http.statusCode, body: body)
+        }
+
+        let content = try Self.extractContent(from: data)
+        let stripped = Self.stripThinkTags(content).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !stripped.isEmpty else {
+            throw LLMClientError.emptyResponse
+        }
+        return stripped
+    }
+
+    public func testConnection(profile: LLMProfile, apiKey: String?) async throws -> String {
+        let request = try buildChatRequest(
+            profile: profile,
+            apiKey: apiKey,
+            systemPrompt: "You are a connectivity check helper.",
+            userPrompt: "Reply with OK only."
+        )
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw LLMClientError.decodingError("HTTP レスポンスではありません。")
+        }
+        guard (200...299).contains(http.statusCode) else {
+            let body = String(data: data, encoding: .utf8) ?? ""
+            throw LLMClientError.httpError(statusCode: http.statusCode, body: body)
+        }
+        let reply = try Self.extractContent(from: data)
+        return Self.stripThinkTags(reply).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public func chatCompletionsURL(from rawBaseURL: String) throws -> URL {
+        let trimmed = rawBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, var url = URL(string: trimmed), url.scheme != nil, url.host != nil else {
+            throw LLMClientError.invalidBaseURL(rawBaseURL)
+        }
+        let path = url.path
+        if path.hasSuffix("/chat/completions") {
+            return url
+        }
+        url.appendPathComponent("chat")
+        url.appendPathComponent("completions")
+        return url
+    }
+
+    private struct ChatCompletionResponse: Decodable {
+        struct Choice: Decodable {
+            struct Message: Decodable {
+                let content: String?
+            }
+            let message: Message?
+            let text: String?
+        }
+        let choices: [Choice]?
+    }
+
+    public static func extractContent(from data: Data) throws -> String {
+        let decoded: ChatCompletionResponse
+        do {
+            decoded = try JSONDecoder().decode(ChatCompletionResponse.self, from: data)
+        } catch {
+            throw LLMClientError.decodingError(error.localizedDescription)
+        }
+        guard let first = decoded.choices?.first else {
+            throw LLMClientError.emptyResponse
+        }
+        let text = first.message?.content ?? first.text ?? ""
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            throw LLMClientError.emptyResponse
+        }
+        return text
+    }
+
+    /// Strips `<think>...</think>` blocks if a reasoning model emits them despite `enable_thinking: false`.
+    public static func stripThinkTags(_ input: String) -> String {
+        guard let regex = try? NSRegularExpression(pattern: "<think>[\\s\\S]*?</think>", options: [.caseInsensitive]) else {
+            return input
+        }
+        let range = NSRange(input.startIndex..<input.endIndex, in: input)
+        return regex.stringByReplacingMatches(in: input, options: [], range: range, withTemplate: "")
+    }
+}
