@@ -47,7 +47,15 @@ Zoom / Google Meet / Microsoft Teams などの会議で使えます。会議に�
 
 ## インストール
 
-配布用のアプリはまだありません。Xcode（Swift 6 以降）を入れた Mac でビルドします。
+最初のリリース以降は、Homebrew でインストールできます。
+
+```bash
+brew install --cask hanenao/tap/meetrec
+```
+
+[Releases](https://github.com/hanenao/meetrec/releases) から `.dmg` をダウンロードすることもできます。どちらの場合も、Apple の公証を受けていないため、初めて開くときは警告が出ます。「システム設定」の「プライバシーとセキュリティ」で「このまま開く」を選んでください。
+
+自分でビルドする場合は、Xcode（Swift 6 以降）を入れた Mac で次を実行します。
 
 ```bash
 git clone https://github.com/hanenao/meetrec.git
@@ -89,12 +97,17 @@ make run
 | :--- | :--- |
 | `make build` | デバッグビルド |
 | `make test` | ユニットテスト |
+| `make fmt` / `make lint` | コードの整形 / 整形と規約の確認 |
 | `make run` | `.app` を作って起動 |
 | `make run-fg` | ログを表示しながら起動 |
 | `make dmg` | 配布用の `.dmg` を作成 |
 | `make help` | すべてのコマンドを表示 |
 
 `Sources/MeetRecCore` に録音・文字起こし・保存などの処理、`Sources/MeetRecApp` に画面があります。
+
+### リリース
+
+`main` に変更が入ると、[tagpr](https://github.com/Songmu/tagpr) が次のリリース用の PR を作ります。その PR をマージすると、タグと GitHub Release が作られ、`.dmg` が添付されます。続けて [homebrew-tap](https://github.com/hanenao/homebrew-tap) の Cask も更新します。この更新には、書き込みができるトークンを `HOMEBREW_TAP_TOKEN` としてリポジトリの Secrets に登録しておく必要があります。上げるバージョンは、PR に `tagpr:minor` か `tagpr:major` のラベルを付けて変えられます。
 
 - [要件定義書](docs/required.md)
 - [技術・機能仕様書](docs/spec.md)

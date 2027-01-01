@@ -1,0 +1,116 @@
+name: tagpr
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tagpr:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.run-tagpr.outputs.tag }}
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: read
+    steps:
+      - name: Check out source code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - id: run-tagpr
+        name: Run tagpr
+        uses: Songmu/tagpr@73186501bab29a71f1a712b7b2268ee84ba29ed4 # v1.22.1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # tagpr leaves the release as a draft; it is published once the .dmg is attached.
+  assets:
+    needs: tagpr
+    if: needs.tagpr.outputs.tag != ''
+    runs-on: macos-26
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.tagpr.outputs.tag }}
+    steps:
+      - name: Check out source code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.tagpr.outputs.tag }}
+          persist-credentials: false
+
+      - name: Check that the app version matches the tag
+        run: test "v$(make -s version)" = "$TAG"
+
+      - name: Build .dmg
+        run: |
+          make dmg
+          cd dist
+          shasum -a 256 *.dmg > checksums.txt
+
+      - name: Upload assets and publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release upload "$TAG" dist/*.dmg dist/checksums.txt --clobber
+          gh release edit "$TAG" --draft=false
+
+  homebrew:
+    needs: [tagpr, assets]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TAG: ${{ needs.tagpr.outputs.tag }}
+    steps:
+      - name: Check that the tap token is set
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -z "$HOMEBREW_TAP_TOKEN" ]; then
+            echo "::error::Add the HOMEBREW_TAP_TOKEN secret, then re-run this job."
+            exit 1
+          fi
+
+      - name: Check out source code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.tagpr.outputs.tag }}
+          persist-credentials: false
+
+      - name: Check out homebrew-tap
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: hanenao/homebrew-tap
+          ref: main
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: homebrew-tap
+
+      - name: Update the cask
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version="${TAG#v}"
+          sha256="$(gh release download "$TAG" --pattern checksums.txt --output - | awk -v f="MeetRec-${version}-arm64.dmg" '$2 == f { print $1 }')"
+          mkdir -p homebrew-tap/Casks
+          ./scripts/homebrew-cask.sh "$version" "$sha256" > homebrew-tap/Casks/meetrec.rb
+          cd homebrew-tap
+          git add Casks/meetrec.rb
+          if git diff --cached --quiet; then
+            echo "The cask is already up to date."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Brew cask update for meetrec version ${TAG}"
+          git push origin HEAD:main
