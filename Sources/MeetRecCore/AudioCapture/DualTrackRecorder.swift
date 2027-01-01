@@ -195,43 +195,44 @@ public final class DualTrackRecorder: @unchecked Sendable {
 
         // Step 1: Flip isRecordingState = false and detach captures/writers UNDER lock, then release lock immediately.
         // This guarantees any in-flight audio callback calling handleSamples() exits immediately without blocking.
-        let snapshot: (
-            micCapture: MicrophoneCapture?,
-            systemCapture: (any Sendable)?,
-            micWriter: WAVFileWriter?,
-            systemWriter: WAVFileWriter?,
-            micURL: URL,
-            systemURL: URL,
-            elapsed: TimeInterval,
-            warnings: [String]
-        ) = try lock.withLock {
-            guard isRecordingState, let micURL, let systemURL else {
-                throw DualTrackRecorderError.notRecording
+        let snapshot:
+            (
+                micCapture: MicrophoneCapture?,
+                systemCapture: (any Sendable)?,
+                micWriter: WAVFileWriter?,
+                systemWriter: WAVFileWriter?,
+                micURL: URL,
+                systemURL: URL,
+                elapsed: TimeInterval,
+                warnings: [String]
+            ) = try lock.withLock {
+                guard isRecordingState, let micURL, let systemURL else {
+                    throw DualTrackRecorderError.notRecording
+                }
+
+                let elapsed = max(0, ProcessInfo.processInfo.systemUptime - startUptime)
+                let result = (
+                    micCapture: micCapture,
+                    systemCapture: systemCapture,
+                    micWriter: micWriter,
+                    systemWriter: systemWriter,
+                    micURL: micURL,
+                    systemURL: systemURL,
+                    elapsed: elapsed,
+                    warnings: activeWarnings
+                )
+
+                self.isRecordingState = false
+                self.micCapture = nil
+                self.systemCapture = nil
+                self.micWriter = nil
+                self.systemWriter = nil
+                self.micURL = nil
+                self.systemURL = nil
+                self.activeWarnings = []
+                self.sampleTap = nil
+                return result
             }
-
-            let elapsed = max(0, ProcessInfo.processInfo.systemUptime - startUptime)
-            let result = (
-                micCapture: micCapture,
-                systemCapture: systemCapture,
-                micWriter: micWriter,
-                systemWriter: systemWriter,
-                micURL: micURL,
-                systemURL: systemURL,
-                elapsed: elapsed,
-                warnings: activeWarnings
-            )
-
-            self.isRecordingState = false
-            self.micCapture = nil
-            self.systemCapture = nil
-            self.micWriter = nil
-            self.systemWriter = nil
-            self.micURL = nil
-            self.systemURL = nil
-            self.activeWarnings = []
-            self.sampleTap = nil
-            return result
-        }
 
         // Step 2: Stop audio hardware OUTSIDE lock so AudioDeviceStop / AVAudioEngine.stop can drain IO threads cleanly.
         snapshot.micCapture?.stop()

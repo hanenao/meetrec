@@ -411,23 +411,29 @@ public final class AppState: ObservableObject {
     public func toggleSummaryTask(atLine line: Int, in meetingID: UUID) {
         edit(meetingID) { meeting in
             if let summary = meeting.summaryMarkdown,
-               let updated = MarkdownDocument.togglingTask(atLine: line, in: summary) {
+                let updated = MarkdownDocument.togglingTask(atLine: line, in: summary)
+            {
                 meeting.summaryMarkdown = updated
             }
         }
     }
 
     public func renameSpeaker(speakerID: String, newName: String, in meetingID: UUID) {
-        guard let meeting = edit(meetingID, {
-            TranscriptAligner.renameSpeaker(speakerID: speakerID, newName: newName, meeting: &$0)
-        }) else { return }
+        guard
+            let meeting = edit(
+                meetingID,
+                {
+                    TranscriptAligner.renameSpeaker(speakerID: speakerID, newName: newName, meeting: &$0)
+                })
+        else { return }
 
         // Phase 2: Learn voiceprint embedding into local VoiceprintStore when renaming a remote speaker
         if settings.enableVoiceprintMemory,
-           let profile = meeting.speakers.first(where: { $0.id == speakerID }),
-           !profile.isSelf,
-           let embedding = profile.voiceprintEmbedding,
-           !embedding.isEmpty {
+            let profile = meeting.speakers.first(where: { $0.id == speakerID }),
+            !profile.isSelf,
+            let embedding = profile.voiceprintEmbedding,
+            !embedding.isEmpty
+        {
             do {
                 _ = try voiceprintStore.upsert(displayName: profile.displayName, embedding: embedding)
                 refreshVoiceprints()
@@ -439,9 +445,13 @@ public final class AppState: ObservableObject {
     }
 
     public func mergeSpeaker(sourceID: String, into targetID: String, in meetingID: UUID) {
-        guard edit(meetingID, {
-            TranscriptAligner.mergeSpeaker(sourceID: sourceID, into: targetID, meeting: &$0)
-        }) != nil else { return }
+        guard
+            edit(
+                meetingID,
+                {
+                    TranscriptAligner.mergeSpeaker(sourceID: sourceID, into: targetID, meeting: &$0)
+                }) != nil
+        else { return }
         statusBannerMessage = "話者を統合しました。"
     }
 
@@ -513,7 +523,8 @@ public final class AppState: ObservableObject {
 
     public func exportToConfiguredFolderNow(for meeting: Meeting, openInObsidian: Bool = false) {
         guard let dirPath = settings.autoExportDirectoryPath,
-              !dirPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            !dirPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else {
             errorMessage = "自動エクスポート先フォルダが未設定です。設定 → 一般 から Obsidian Vault や保存先フォルダを指定してください。"
             return
         }

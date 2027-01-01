@@ -35,6 +35,7 @@ public enum LiveTranscriptionError: Error, LocalizedError, Equatable {
 
 /// Parses the Realtime-style events that `speech asr --vad ... --format json -` writes, one JSON object per line.
 public struct LiveEventParser: Sendable {
+    // swift-format-ignore: AlwaysUseLowerCamelCase
     private struct Event: Decodable {
         let type: String
         let item_id: String?
@@ -134,10 +135,11 @@ final class LiveTranscriptionStream: @unchecked Sendable {
             let detail = self.lock.withLock { String(decoding: self.stderrTail, as: UTF8.self) }
             // Errors are prefixed with "speech:"; the rest is progress output of no use to the user.
             let errors = detail.split(whereSeparator: \.isNewline).filter { $0.hasPrefix("speech:") }
-            self.finish(reporting: .processExited(
-                code: proc.terminationStatus,
-                detail: errors.joined(separator: "\n")
-            ))
+            self.finish(
+                reporting: .processExited(
+                    code: proc.terminationStatus,
+                    detail: errors.joined(separator: "\n")
+                ))
         }
         // Writing to a process that already exited must fail with EPIPE, not kill the app with SIGPIPE.
         _ = fcntl(stdinPipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
@@ -183,7 +185,7 @@ final class LiveTranscriptionStream: @unchecked Sendable {
         }
         guard isFirst else { return }
         if process.isRunning {
-            process.terminate() // Also unblocks a pending write.
+            process.terminate()  // Also unblocks a pending write.
         }
         if let error {
             onFailure(error)
@@ -228,10 +230,12 @@ public final class LiveTranscriptionSession: Sendable {
             }
             return true
         }
-        guard missing.isEmpty, let binary = SpeechBinaryLocator.resolveBinaryURL(
-            overridePath: settings.speechBinaryPathOverride,
-            appSupportRoot: modelManager.store.rootDirectory
-        ) else {
+        guard missing.isEmpty,
+            let binary = SpeechBinaryLocator.resolveBinaryURL(
+                overridePath: settings.speechBinaryPathOverride,
+                appSupportRoot: modelManager.store.rootDirectory
+            )
+        else {
             throw LiveTranscriptionError.notInstalled(missing.map(\.name))
         }
 
@@ -274,7 +278,8 @@ public final class LiveTranscriptionSession: Sendable {
     }
 
     private static func keywordArguments(_ vocabulary: [String]) -> [String] {
-        let clean = vocabulary
+        let clean =
+            vocabulary
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         return clean.isEmpty ? [] : ["--keywords", clean.joined(separator: "\n")]

@@ -107,7 +107,8 @@ public enum MarkdownDocument {
             if isOpen, case .paragraph(let previous) = blocks.last?.kind {
                 blocks[blocks.count - 1].kind = .paragraph(previous + "\n" + trimmed)
             } else if isOpen, indentation(of: line) > 0,
-                      case .item(let marker, let level, let previous) = blocks.last?.kind {
+                case .item(let marker, let level, let previous) = blocks.last?.kind
+            {
                 blocks[blocks.count - 1].kind = .item(marker: marker, level: level, text: previous + "\n" + trimmed)
             } else {
                 append(.paragraph(trimmed), at: start, open: true)
@@ -120,8 +121,8 @@ public enum MarkdownDocument {
     public static func togglingTask(atLine line: Int, in markdown: String) -> String? {
         var lines = lines(of: markdown)
         guard lines.indices.contains(line),
-              case .task(let isDone)? = listItem(lines[line].trimmingCharacters(in: .whitespaces))?.marker,
-              let box = lines[line].firstRange(of: /\[[ xX]\]/)
+            case .task(let isDone)? = listItem(lines[line].trimmingCharacters(in: .whitespaces))?.marker,
+            let box = lines[line].firstRange(of: /\[[ xX]\]/)
         else { return nil }
         lines[line].replaceSubrange(box, with: isDone ? "[ ]" : "[x]")
         return lines.joined(separator: "\n")

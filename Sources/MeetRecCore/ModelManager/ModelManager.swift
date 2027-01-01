@@ -27,9 +27,10 @@ public enum DownloadProgressParser {
         let range = NSRange(text.startIndex..<text.endIndex, in: text)
         let matches = regex.matches(in: text, range: range)
         guard let last = matches.last,
-              let numRange = Range(last.range(at: 1), in: text),
-              let pct = Double(text[numRange]),
-              pct >= 0, pct <= 100 else {
+            let numRange = Range(last.range(at: 1), in: text),
+            let pct = Double(text[numRange]),
+            pct >= 0, pct <= 100
+        else {
             return nil
         }
         return pct / 100.0
@@ -255,10 +256,12 @@ public final class ModelManager: Sendable {
         binaryOverridePath: String?,
         progress: (@Sendable (Double, String) -> Void)?
     ) async throws {
-        guard let binary = SpeechBinaryLocator.resolveBinaryURL(
-            overridePath: binaryOverridePath,
-            appSupportRoot: store.rootDirectory
-        ) else {
+        guard
+            let binary = SpeechBinaryLocator.resolveBinaryURL(
+                overridePath: binaryOverridePath,
+                appSupportRoot: store.rootDirectory
+            )
+        else {
             throw ModelManagerError.missingSpeechCLI
         }
 
@@ -335,7 +338,8 @@ public final class ModelManager: Sendable {
                 tick += 1
                 let currentBytes = Self.fileOrDirectorySize(at: shareDir)
                 let delta = max(0, currentBytes - baselineBytes)
-                let diskFrac = delta > 0
+                let diskFrac =
+                    delta > 0
                     ? DownloadProgressParser.diskGrowthFraction(deltaBytes: delta, estimatedBytes: max(1, asset.estimatedBytes))
                     : min(0.85, 0.08 + Double(tick) * 0.04)
 
@@ -344,7 +348,8 @@ public final class ModelManager: Sendable {
                     return current
                 }
                 let pct = Int((reported * 100).rounded())
-                let msg = delta > 0
+                let msg =
+                    delta > 0
                     ? "展開して確認しています... (\(pct)%)"
                     : "ダウンロード中... (\(pct)%)"
                 progress?(reported, msg)
@@ -353,9 +358,9 @@ public final class ModelManager: Sendable {
         defer { watcher.cancel() }
 
         let script = """
-        set -euo pipefail
-        curl -fsSL https://raw.githubusercontent.com/nyosegawa/speech.cpp/main/install.sh | sh -s -- --no-modify-path
-        """
+            set -euo pipefail
+            curl -fsSL https://raw.githubusercontent.com/nyosegawa/speech.cpp/main/install.sh | sh -s -- --no-modify-path
+            """
         let result = try await SpeechCppEngine.runProcess(
             executableURL: URL(fileURLWithPath: "/bin/sh"),
             arguments: ["-c", script]
@@ -402,11 +407,13 @@ public final class ModelManager: Sendable {
 
     private func matchingSpeechModelDirectories(modelIdentifier: String) -> [URL] {
         let fm = FileManager.default
-        guard let items = try? fm.contentsOfDirectory(
-            at: speechModelsDirectory,
-            includingPropertiesForKeys: [.isDirectoryKey],
-            options: [.skipsHiddenFiles]
-        ) else {
+        guard
+            let items = try? fm.contentsOfDirectory(
+                at: speechModelsDirectory,
+                includingPropertiesForKeys: [.isDirectoryKey],
+                options: [.skipsHiddenFiles]
+            )
+        else {
             return []
         }
 

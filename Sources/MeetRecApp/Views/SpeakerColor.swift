@@ -15,15 +15,16 @@ enum SpeakerColor {
     ]
 
     private static func color(light: UInt32, dark: UInt32) -> Color {
-        Color(nsColor: NSColor(name: nil) { appearance in
-            let rgb = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
-            return NSColor(
-                srgbRed: CGFloat(rgb >> 16 & 0xFF) / 255,
-                green: CGFloat(rgb >> 8 & 0xFF) / 255,
-                blue: CGFloat(rgb & 0xFF) / 255,
-                alpha: 1
-            )
-        })
+        Color(
+            nsColor: NSColor(name: nil) { appearance in
+                let rgb = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+                return NSColor(
+                    srgbRed: CGFloat(rgb >> 16 & 0xFF) / 255,
+                    green: CGFloat(rgb >> 8 & 0xFF) / 255,
+                    blue: CGFloat(rgb & 0xFF) / 255,
+                    alpha: 1
+                )
+            })
     }
 }
 

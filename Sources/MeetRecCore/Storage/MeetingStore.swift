@@ -47,7 +47,8 @@ public final class MeetingStore: Sendable {
         if let rootDirectory {
             root = rootDirectory
         } else {
-            let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            let appSupport =
+                FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
                 ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
             root = appSupport.appendingPathComponent("MeetRec", isDirectory: true)
         }
@@ -68,7 +69,8 @@ public final class MeetingStore: Sendable {
 
     public func loadSettings() -> AppSettings {
         guard let data = try? Data(contentsOf: settingsURL),
-              let decoded = try? decoder.decode(AppSettings.self, from: data) else {
+            let decoded = try? decoder.decode(AppSettings.self, from: data)
+        else {
             return AppSettings()
         }
         return decoded
@@ -202,11 +204,13 @@ public final class MeetingStore: Sendable {
 
     public func loadAllMeetings() -> [Meeting] {
         let fm = FileManager.default
-        guard let entries = try? fm.contentsOfDirectory(
-            at: meetingsDirectory,
-            includingPropertiesForKeys: [.isDirectoryKey],
-            options: [.skipsHiddenFiles]
-        ) else {
+        guard
+            let entries = try? fm.contentsOfDirectory(
+                at: meetingsDirectory,
+                includingPropertiesForKeys: [.isDirectoryKey],
+                options: [.skipsHiddenFiles]
+            )
+        else {
             return []
         }
 
@@ -214,7 +218,8 @@ public final class MeetingStore: Sendable {
         for dir in entries {
             let metaURL = dir.appendingPathComponent("meta.json")
             guard let data = try? Data(contentsOf: metaURL),
-                  let meeting = try? decoder.decode(Meeting.self, from: data) else {
+                let meeting = try? decoder.decode(Meeting.self, from: data)
+            else {
                 continue
             }
             loaded.append(meeting)

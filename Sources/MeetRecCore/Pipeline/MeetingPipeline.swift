@@ -90,7 +90,8 @@ public final class MeetingPipeline: Sendable {
 
             // MARK: Step 1 - STT (Load -> Transcribe -> Unload)
             if startStage == .fromSTT {
-                let hasAudio = (meeting.hasMicAudio && FileManager.default.fileExists(atPath: store.micAudioURL(for: meeting).path))
+                let hasAudio =
+                    (meeting.hasMicAudio && FileManager.default.fileExists(atPath: store.micAudioURL(for: meeting).path))
                     || (meeting.hasSystemAudio && FileManager.default.fileExists(atPath: store.systemAudioURL(for: meeting).path))
                 guard hasAudio else { throw PipelineError.audioMissing }
 
@@ -138,7 +139,7 @@ public final class MeetingPipeline: Sendable {
             // MARK: Step 2 - Diarization (System track only: Load -> Diarize -> Unload)
             if startStage == .fromSTT || startStage == .fromDiarization {
                 if startStage == .fromDiarization && storedMic == nil && storedSystem == nil {
-                    currentStage = .fromSTT // a retry must start from transcription
+                    currentStage = .fromSTT  // a retry must start from transcription
                     throw PipelineError.transcriptMissing
                 }
                 currentStage = .fromDiarization
@@ -187,8 +188,7 @@ public final class MeetingPipeline: Sendable {
             }
 
             // MARK: Step 4 - LLM Minutes Summarization (Optional / On-demand)
-            let shouldSummarize = (startStage == .summarizeOnly) ||
-                (settings.autoSummarizeAfterRecording && settings.activeLLMProfile != nil)
+            let shouldSummarize = (startStage == .summarizeOnly) || (settings.autoSummarizeAfterRecording && settings.activeLLMProfile != nil)
 
             if shouldSummarize, let profile = settings.activeLLMProfile {
                 currentStage = .summarizeOnly
@@ -221,7 +221,8 @@ public final class MeetingPipeline: Sendable {
 
             // Phase 2: Obsidian Vault / arbitrary local folder auto-export (per-meeting or Daily Note append)
             if let exportDir = settings.autoExportDirectoryPath,
-               !exportDir.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                !exportDir.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            {
                 do {
                     try AutoExporter.export(
                         meeting: meeting,
@@ -246,11 +247,14 @@ public final class MeetingPipeline: Sendable {
             guard store.exists(meeting) else { throw MeetingStoreError.meetingNotFound }
             let failedStage = currentStage
             let message = error.localizedDescription
-            if let failed = try? store.update(meeting, {
-                $0.status = .failed
-                $0.lastError = message
-                $0.failedStage = failedStage
-            }) {
+            if let failed = try? store.update(
+                meeting,
+                {
+                    $0.status = .failed
+                    $0.lastError = message
+                    $0.failedStage = failedStage
+                })
+            {
                 meeting = failed
             }
             onUpdate(meeting, PipelineProgress(status: .failed, fraction: 0, message: error.localizedDescription))

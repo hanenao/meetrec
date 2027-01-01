@@ -95,7 +95,7 @@ struct Phase2FeaturesTests {
             .appendingPathComponent("meetrec-export-test-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        let date = Date(timeIntervalSince1970: 1_767_056_400) // fixed date
+        let date = Date(timeIntervalSince1970: 1_767_056_400)  // fixed date
         let meeting1 = Meeting(
             title: "朝会",
             createdAt: date,

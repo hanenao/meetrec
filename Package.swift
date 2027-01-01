@@ -5,7 +5,7 @@ let package = Package(
     name: "MeetRec",
     defaultLocalization: "ja",
     platforms: [
-        .macOS(.v14),
+        .macOS(.v14)
     ],
     products: [
         .library(
@@ -39,7 +39,7 @@ let package = Package(
         .executableTarget(
             name: "MeetRecApp",
             dependencies: [
-                "MeetRecCore",
+                "MeetRecCore"
             ],
             path: "Sources/MeetRecApp",
             linkerSettings: [
@@ -51,7 +51,7 @@ let package = Package(
         .testTarget(
             name: "MeetRecCoreTests",
             dependencies: [
-                "MeetRecCore",
+                "MeetRecCore"
             ],
             path: "Tests/MeetRecCoreTests"
         ),

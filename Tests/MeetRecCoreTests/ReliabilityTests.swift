@@ -45,7 +45,7 @@ struct ReliabilityTests {
     }
 
     private var llmSettings: AppSettings {
-        AppSettings(selectedLLMProfileID: LLMProfile.defaultPresets[0].id) // Ollama preset: no API key needed
+        AppSettings(selectedLLMProfileID: LLMProfile.defaultPresets[0].id)  // Ollama preset: no API key needed
     }
 
     private func makePipeline(_ store: MeetingStore, _ session: MockSession) -> MeetingPipeline {
@@ -61,12 +61,14 @@ struct ReliabilityTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try MeetingStore(rootDirectory: root)
         let meeting = try makeTranscribedMeeting(in: store)
-        let pipeline = makePipeline(store, MockSession {
-            try store.update(meeting) {
-                $0.title = "新しい題名"
-                TranscriptAligner.renameSpeaker(speakerID: "SPEAKER_01", newName: "田中", meeting: &$0)
-            }
-        })
+        let pipeline = makePipeline(
+            store,
+            MockSession {
+                try store.update(meeting) {
+                    $0.title = "新しい題名"
+                    TranscriptAligner.renameSpeaker(speakerID: "SPEAKER_01", newName: "田中", meeting: &$0)
+                }
+            })
 
         let result = try await pipeline.process(meeting: meeting, settings: llmSettings, startStage: .summarizeOnly) { _, _ in }
 
@@ -84,9 +86,11 @@ struct ReliabilityTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try MeetingStore(rootDirectory: root)
         let meeting = try makeTranscribedMeeting(in: store)
-        let pipeline = makePipeline(store, MockSession(status: httpStatus) {
-            try FileManager.default.removeItem(at: store.directoryURL(for: meeting))
-        })
+        let pipeline = makePipeline(
+            store,
+            MockSession(status: httpStatus) {
+                try FileManager.default.removeItem(at: store.directoryURL(for: meeting))
+            })
 
         await #expect(throws: MeetingStoreError.meetingNotFound) {
             try await pipeline.process(meeting: meeting, settings: llmSettings, startStage: .summarizeOnly) { _, _ in }

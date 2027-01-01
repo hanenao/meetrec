@@ -159,7 +159,7 @@ public final class WAVFileWriter: @unchecked Sendable {
         appendLE(&data, riffChunkSize)
         data.append(contentsOf: "WAVE".utf8)
         data.append(contentsOf: "fmt ".utf8)
-        appendLE(&data, UInt32(16)) // PCM subchunk size
+        appendLE(&data, UInt32(16))  // PCM subchunk size
         appendLE(&data, UInt16(1))  // PCM audio format
         appendLE(&data, channels)
         appendLE(&data, sampleRate)

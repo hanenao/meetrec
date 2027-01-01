@@ -26,12 +26,14 @@ public struct MeetingListSection: Identifiable, Equatable, Sendable {
     static func title(for date: Date, now: Date, calendar: Calendar) -> String {
         if date >= calendar.startOfDay(for: now) { return "今日" }
         if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
-           calendar.isDate(date, inSameDayAs: yesterday) {
+            calendar.isDate(date, inSameDayAs: yesterday)
+        {
             return "昨日"
         }
         if calendar.isDate(date, equalTo: now, toGranularity: .weekOfYear) { return "今週" }
         if let lastWeek = calendar.date(byAdding: .weekOfYear, value: -1, to: now),
-           calendar.isDate(date, equalTo: lastWeek, toGranularity: .weekOfYear) {
+            calendar.isDate(date, equalTo: lastWeek, toGranularity: .weekOfYear)
+        {
             return "先週"
         }
         let month = calendar.component(.month, from: date)

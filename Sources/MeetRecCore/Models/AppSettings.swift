@@ -202,13 +202,10 @@ public struct LLMProfile: Codable, Sendable, Identifiable, Equatable {
         let lowerURL = baseURL.lowercased()
         let lowerName = name.lowercased()
         let isOpenRouter = lowerURL.contains("openrouter.ai") || lowerName.contains("openrouter")
-        let isAnthropicNative = !isOpenRouter && (
-            providerType == .anthropic ||
-            providerType == .anthropicAntCLI ||
-            lowerURL.contains("anthropic.com") ||
-            lowerName.contains("claude") ||
-            lowerName.contains("anthropic")
-        )
+        let isAnthropicNative =
+            !isOpenRouter
+            && (providerType == .anthropic || providerType == .anthropicAntCLI || lowerURL.contains("anthropic.com") || lowerName.contains("claude")
+                || lowerName.contains("anthropic"))
         if isAnthropicNative {
             return [.anthropicAntCLI, .anthropic]
         }
@@ -428,7 +425,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
     }
 
     public var effectiveHaasKeywords: [String] {
-        let fromEntries = vocabularyEntries
+        let fromEntries =
+            vocabularyEntries
             .map(\.haasKeywordFormat)
             .filter { !$0.isEmpty }
         if !fromEntries.isEmpty {

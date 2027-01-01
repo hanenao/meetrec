@@ -16,10 +16,11 @@ struct MarkdownView: View, Equatable {
     var body: some View {
         let blocks = MarkdownDocument.blocks(in: markdown)
         // Templates start at `###`, so sizes are relative to the largest heading in use.
-        let topLevel = blocks.compactMap { block -> Int? in
-            if case .heading(let level, _) = block.kind { return level }
-            return nil
-        }.min() ?? 1
+        let topLevel =
+            blocks.compactMap { block -> Int? in
+                if case .heading(let level, _) = block.kind { return level }
+                return nil
+            }.min() ?? 1
 
         VStack(alignment: .leading, spacing: 0) {
             ForEach(blocks) { block in

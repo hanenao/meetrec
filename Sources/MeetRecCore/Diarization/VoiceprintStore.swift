@@ -87,7 +87,8 @@ public final class VoiceprintStore: Sendable {
 
     public func loadAll() -> [VoiceprintRecord] {
         guard let data = try? Data(contentsOf: fileURL),
-              let records = try? decoder.decode([VoiceprintRecord].self, from: data) else {
+            let records = try? decoder.decode([VoiceprintRecord].self, from: data)
+        else {
             return []
         }
         return records.sorted { $0.updatedAt > $1.updatedAt }

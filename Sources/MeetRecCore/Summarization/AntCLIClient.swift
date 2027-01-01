@@ -56,7 +56,8 @@ public struct AntCLIClient: Sendable {
     public static func buildArguments(profile: LLMProfile) -> [String] {
         var args: [String] = ["--format", "json", "--no-color"]
         if let antProfile = profile.antProfileName?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !antProfile.isEmpty {
+            !antProfile.isEmpty
+        {
             args.append(contentsOf: ["--profile", antProfile])
         }
         args.append(contentsOf: ["messages", "create"])
@@ -73,7 +74,7 @@ public struct AntCLIClient: Sendable {
             "model": profile.model,
             "max_tokens": max(64, maxTokensOverride ?? profile.maxTokens),
             "messages": [
-                ["role": "user", "content": userPrompt],
+                ["role": "user", "content": userPrompt]
             ],
         ]
         let cleanSystem = systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -128,7 +129,8 @@ public struct AntCLIClient: Sendable {
         }
         var args: [String] = ["--no-color"]
         if let antProfile = profile.antProfileName?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !antProfile.isEmpty {
+            !antProfile.isEmpty
+        {
             args.append(contentsOf: ["--profile", antProfile])
         }
         args.append(contentsOf: ["auth", "status"])
@@ -156,7 +158,8 @@ public struct AntCLIClient: Sendable {
         }
         var args: [String] = ["--no-color"]
         if let antProfile = profile.antProfileName?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !antProfile.isEmpty {
+            !antProfile.isEmpty
+        {
             args.append(contentsOf: ["--profile", antProfile])
         }
         args.append(contentsOf: ["auth", "login"])
@@ -268,11 +271,12 @@ public struct AntCLIClient: Sendable {
                 }
                 guard shouldResume else { return }
 
-                continuation.resume(returning: CLIOutput(
-                    exitCode: proc.terminationStatus,
-                    stdout: String(data: finalOut, encoding: .utf8) ?? "",
-                    stderr: String(data: finalErr, encoding: .utf8) ?? ""
-                ))
+                continuation.resume(
+                    returning: CLIOutput(
+                        exitCode: proc.terminationStatus,
+                        stdout: String(data: finalOut, encoding: .utf8) ?? "",
+                        stderr: String(data: finalErr, encoding: .utf8) ?? ""
+                    ))
             }
 
             do {

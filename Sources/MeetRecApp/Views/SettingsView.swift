@@ -541,32 +541,35 @@ private struct AISettingsTab: View {
     private var addMenu: some View {
         Menu {
             Button("Claude（ant コマンドでログイン）") {
-                add(LLMProfile(
-                    name: "Claude（ant コマンド）",
-                    providerType: .anthropicAntCLI,
-                    baseURL: "https://api.anthropic.com/v1",
-                    model: "claude-sonnet-5-6",
-                    requiresAPIKey: false,
-                    maxTokens: 4096
-                ))
+                add(
+                    LLMProfile(
+                        name: "Claude（ant コマンド）",
+                        providerType: .anthropicAntCLI,
+                        baseURL: "https://api.anthropic.com/v1",
+                        model: "claude-sonnet-5-6",
+                        requiresAPIKey: false,
+                        maxTokens: 4096
+                    ))
             }
             Button("Claude（API キー）") {
-                add(LLMProfile(
-                    name: "Claude（API キー）",
-                    providerType: .anthropic,
-                    baseURL: "https://api.anthropic.com/v1",
-                    model: "claude-sonnet-5-6",
-                    requiresAPIKey: true,
-                    maxTokens: 4096
-                ))
+                add(
+                    LLMProfile(
+                        name: "Claude（API キー）",
+                        providerType: .anthropic,
+                        baseURL: "https://api.anthropic.com/v1",
+                        model: "claude-sonnet-5-6",
+                        requiresAPIKey: true,
+                        maxTokens: 4096
+                    ))
             }
             Button("そのほか（OpenAI 互換の API）") {
-                add(LLMProfile(
-                    name: "新しい AI",
-                    providerType: .openAICompatible,
-                    baseURL: "https://api.openai.com/v1",
-                    model: "gpt-4.1-mini"
-                ))
+                add(
+                    LLMProfile(
+                        name: "新しい AI",
+                        providerType: .openAICompatible,
+                        baseURL: "https://api.openai.com/v1",
+                        model: "gpt-4.1-mini"
+                    ))
             }
         } label: {
             Label("AI を追加", systemImage: "plus")

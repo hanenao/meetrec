@@ -134,7 +134,7 @@ public struct OpenAICompatibleClient: Sendable {
             "model": profile.model,
             "max_tokens": max(64, maxTokensOverride ?? profile.maxTokens),
             "messages": [
-                ["role": "user", "content": userPrompt],
+                ["role": "user", "content": userPrompt]
             ],
         ]
 

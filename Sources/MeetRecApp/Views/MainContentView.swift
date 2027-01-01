@@ -167,10 +167,13 @@ struct MainContentView: View {
             }
         }
         .focusedSceneValue(\.focusSearch, focusSearch)
-        .alert("エラー", isPresented: Binding(
-            get: { appState.errorMessage != nil },
-            set: { if !$0 { appState.errorMessage = nil } }
-        )) {
+        .alert(
+            "エラー",
+            isPresented: Binding(
+                get: { appState.errorMessage != nil },
+                set: { if !$0 { appState.errorMessage = nil } }
+            )
+        ) {
             Button("OK", role: .cancel) {
                 appState.errorMessage = nil
             }
@@ -226,7 +229,8 @@ struct MainContentView: View {
 
     private func matches(in meeting: Meeting) -> MatchNavigator? {
         guard let query = appState.searchQuery,
-              let ids = appState.searchResults[meeting.id]?.segmentIDs, !ids.isEmpty else { return nil }
+            let ids = appState.searchResults[meeting.id]?.segmentIDs, !ids.isEmpty
+        else { return nil }
         return MatchNavigator(query: query, segmentIDs: ids, currentID: $currentMatchID, tab: $tab)
     }
 

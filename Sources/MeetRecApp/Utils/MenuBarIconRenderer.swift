@@ -21,13 +21,13 @@ public enum MenuBarIconRenderer {
 
     /// Matches the exact 7-bar "M" rhythm of MeetRec's AppIcon (C-4).
     private static let bars: [BarSpec] = [
-        BarSpec(centerY: 0.50, heightRatio: 1.00), // Outer left
-        BarSpec(centerY: 0.62, heightRatio: 0.56), // Upper left shoulder
-        BarSpec(centerY: 0.48, heightRatio: 0.46), // Mid-left dip
-        BarSpec(centerY: 0.34, heightRatio: 0.42), // Center V trough
-        BarSpec(centerY: 0.48, heightRatio: 0.46), // Mid-right rise
-        BarSpec(centerY: 0.62, heightRatio: 0.56), // Upper right shoulder
-        BarSpec(centerY: 0.50, heightRatio: 1.00), // Outer right
+        BarSpec(centerY: 0.50, heightRatio: 1.00),  // Outer left
+        BarSpec(centerY: 0.62, heightRatio: 0.56),  // Upper left shoulder
+        BarSpec(centerY: 0.48, heightRatio: 0.46),  // Mid-left dip
+        BarSpec(centerY: 0.34, heightRatio: 0.42),  // Center V trough
+        BarSpec(centerY: 0.48, heightRatio: 0.46),  // Mid-right rise
+        BarSpec(centerY: 0.62, heightRatio: 0.56),  // Upper right shoulder
+        BarSpec(centerY: 0.50, heightRatio: 1.00),  // Outer right
     ]
 
     public static func makeIcon(badge: BadgeStyle = .none) -> NSImage {
@@ -44,7 +44,7 @@ public enum MenuBarIconRenderer {
             let barColor: NSColor
             switch badge {
             case .none:
-                barColor = .black // Template image: macOS auto-tints for light/dark menu bars
+                barColor = .black  // Template image: macOS auto-tints for light/dark menu bars
             case .processing, .meetingDetected:
                 barColor = .labelColor
             case .recording:
