@@ -16,6 +16,8 @@ Zoom / Google Meet / Microsoft Teams などの会議で使えます。会議に�
 
 <sub>画面の会議と人名は架空のものです。</sub>
 
+紹介ページ: https://hanenao.github.io/meetrec/
+
 ## できること
 
 - **自分と相手を分けて録音**: マイクと Mac から出る音声を、別々のファイルに同時に録音します。Zoom などの通話を検知して、録音の開始を提案することもできます。
@@ -104,6 +106,10 @@ make run
 | `make help` | すべてのコマンドを表示 |
 
 `Sources/MeetRecCore` に録音・文字起こし・保存などの処理、`Sources/MeetRecApp` に画面があります。
+
+### 紹介ページ
+
+`site/` の HTML を GitHub Pages で公開しています。`main` に変更が入ると自動で反映されます。手元では `python3 -m http.server -d site` で確認できます。
 
 ### リリース
 
