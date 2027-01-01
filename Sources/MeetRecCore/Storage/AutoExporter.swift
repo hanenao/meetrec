@@ -1,4 +1,16 @@
+import CryptoKit
 import Foundation
+
+public enum AutoExportError: Error, LocalizedError, Equatable {
+    case unreadableDailyNote(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .unreadableDailyNote(let name):
+            return "既存のデイリーノート「\(name)」を UTF-8 として読み込めないため、上書きせずに中止しました。"
+        }
+    }
+}
 
 public struct AutoExportResult: Sendable, Equatable {
     public let destinationURL: URL
@@ -7,7 +19,7 @@ public struct AutoExportResult: Sendable, Equatable {
 }
 
 /// Handles Phase 2 Obsidian Vault / arbitrary local folder auto-export,
-/// supporting both per-meeting `.md` generation and appending to Daily Notes.
+/// supporting both per-meeting `.md` generation and one section per meeting in Daily Notes.
 public enum AutoExporter {
     @discardableResult
     public static func export(
@@ -33,13 +45,15 @@ public enum AutoExporter {
             destinationURL = targetDir.appendingPathComponent(filename)
             let section = renderDailyNoteSection(for: meeting)
             if FileManager.default.fileExists(atPath: destinationURL.path) {
-                let existing = (try? String(contentsOf: destinationURL, encoding: .utf8)) ?? ""
-                let separator = existing.hasSuffix("\n\n") ? "" : (existing.hasSuffix("\n") ? "\n" : "\n\n")
-                let combined = existing + separator + section
+                // Never fall back to an empty string here: that would overwrite the user's note.
+                guard let existing = try? String(contentsOf: destinationURL, encoding: .utf8) else {
+                    throw AutoExportError.unreadableDailyNote(filename)
+                }
+                let combined = upsertSection(section, meetingID: meeting.id, into: existing)
                 try combined.write(to: destinationURL, atomically: true, encoding: .utf8)
             } else {
                 let dateHeader = formatDateHeading(date: meeting.createdAt)
-                let content = "# \(dateHeader)\n\n\(section)"
+                let content = "# \(dateHeader)\n\n\(markedBlock(section, meetingID: meeting.id))"
                 try content.write(to: destinationURL, atomically: true, encoding: .utf8)
             }
         }
@@ -54,6 +68,38 @@ public enum AutoExporter {
             mode: mode,
             obsidianOpenURL: obsidianURL
         )
+    }
+
+    /// Replaces the section exported earlier for the same meeting, or appends a new one.
+    /// The start marker carries a hash of the exported text; a section the user has edited since is left untouched.
+    static func upsertSection(_ section: String, meetingID: UUID, into note: String) -> String {
+        let block = markedBlock(section, meetingID: meetingID)
+        let id = meetingID.uuidString
+        let pattern = "<!-- meetrec:\(id):([0-9a-f]+) -->\\r?\\n([\\s\\S]*?)<!-- /meetrec:\(id) -->(?:\\r?\\n)?"
+        if let regex = try? NSRegularExpression(pattern: pattern) {
+            let matches = regex.matches(in: note, range: NSRange(note.startIndex..., in: note))
+            for match in matches.reversed() {
+                guard let whole = Range(match.range, in: note),
+                      let hash = Range(match.range(at: 1), in: note),
+                      let body = Range(match.range(at: 2), in: note),
+                      note[hash] == contentHash(String(note[body])) else { continue }
+                return note.replacingCharacters(in: whole, with: block)
+            }
+        }
+        let separator = note.isEmpty || note.hasSuffix("\n\n") ? "" : (note.hasSuffix("\n") ? "\n" : "\n\n")
+        return note + separator + block
+    }
+
+    private static func markedBlock(_ section: String, meetingID: UUID) -> String {
+        let id = meetingID.uuidString
+        return "<!-- meetrec:\(id):\(contentHash(section)) -->\n\(section)\n<!-- /meetrec:\(id) -->\n"
+    }
+
+    private static func contentHash(_ text: String) -> String {
+        let normalized = text
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return SHA256.hash(data: Data(normalized.utf8)).prefix(6).map { String(format: "%02x", $0) }.joined()
     }
 
     public static func renderDailyNoteSection(for meeting: Meeting) -> String {

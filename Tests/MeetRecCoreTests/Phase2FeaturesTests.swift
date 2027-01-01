@@ -172,4 +172,24 @@ struct Phase2FeaturesTests {
         #expect(DownloadProgressParser.diskGrowthFraction(deltaBytes: 500, estimatedBytes: 1000) == 0.5)
         #expect(DownloadProgressParser.diskGrowthFraction(deltaBytes: 2000, estimatedBytes: 1000) == 0.98)
     }
+
+    @Test("ModelManager resolves FluidAudio Parakeet folder name and detects incomplete downloads")
+    func modelManagerParakeetPathAndIncompleteCheck() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("meetrec-mm-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let store = try MeetingStore(rootDirectory: root)
+        let manager = ModelManager(store: store)
+        #expect(manager.parakeetModelsDirectory.lastPathComponent == "parakeet-tdt-0.6b-v3")
+
+        let dummyDir = manager.whisperModelsDirectory
+        try FileManager.default.createDirectory(at: dummyDir, withIntermediateDirectories: true)
+        let incompleteFile = dummyDir.appendingPathComponent("weight.bin.incomplete")
+        try Data("partial".utf8).write(to: incompleteFile)
+        #expect(ModelManager.containsIncompleteDownload(in: dummyDir) == true)
+
+        try FileManager.default.removeItem(at: incompleteFile)
+        #expect(ModelManager.containsIncompleteDownload(in: dummyDir) == false)
+    }
 }

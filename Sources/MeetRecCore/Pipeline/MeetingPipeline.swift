@@ -1,9 +1,31 @@
 import Foundation
 
-public enum PipelineStartStage: Sendable {
+public enum PipelineStartStage: String, Codable, Sendable {
     case fromSTT
     case fromDiarization
     case summarizeOnly
+
+    public var retryLabel: String {
+        switch self {
+        case .fromSTT: return "文字起こしから再実行"
+        case .fromDiarization: return "話者の判別から再実行"
+        case .summarizeOnly: return "議事録作成を再実行"
+        }
+    }
+}
+
+public enum PipelineError: Error, LocalizedError, Equatable {
+    case audioMissing
+    case transcriptMissing
+
+    public var errorDescription: String? {
+        switch self {
+        case .audioMissing:
+            return "文字起こしできる音声データがありません（録音されていないか、削除済みです）。"
+        case .transcriptMissing:
+            return "文字起こし結果がないため、話者の判別だけを実行できません。文字起こしから実行してください。"
+        }
+    }
 }
 
 public struct PipelineProgress: Sendable {
@@ -49,25 +71,35 @@ public final class MeetingPipeline: Sendable {
         settings: AppSettings,
         startStage: PipelineStartStage = .fromSTT,
         templateOverride: PromptTemplate? = nil,
+        onWarning: (@Sendable (String) -> Void)? = nil,
         onUpdate: @escaping @Sendable (Meeting, PipelineProgress) -> Void
     ) async throws -> Meeting {
+        // The pipeline only ever writes the fields it owns, on top of the latest stored version (`store.update`),
+        // so titles / speaker names edited while it runs are kept and a deleted meeting is not recreated.
         var meeting = initialMeeting
-        meeting.lastError = nil
+        var currentStage = startStage
+        let isRetryAfterFailure = initialMeeting.status == .failed
 
         do {
-            var micSegments: [TranscriptSegment] =
-                store.loadIntermediate([TranscriptSegment].self, filename: "mic_segments.json", for: meeting) ?? []
-            var systemSegments: [TranscriptSegment] =
-                store.loadIntermediate([TranscriptSegment].self, filename: "system_segments.json", for: meeting) ?? []
+            let storedMic = store.loadIntermediate([TranscriptSegment].self, filename: "mic_segments.json", for: meeting)
+            let storedSystem = store.loadIntermediate([TranscriptSegment].self, filename: "system_segments.json", for: meeting)
+            var micSegments = storedMic ?? []
+            var systemSegments = storedSystem ?? []
             var diarizationSegments: [DiarizationSegment] =
                 store.loadIntermediate([DiarizationSegment].self, filename: "diarization_segments.json", for: meeting) ?? []
 
             // MARK: Step 1 - STT (Load -> Transcribe -> Unload)
             if startStage == .fromSTT {
-                meeting.status = .transcribing
-                meeting.sttEngineID = settings.selectedSTTEngine.rawValue
-                meeting.updatedAt = Date()
-                try store.save(meeting)
+                let hasAudio = (meeting.hasMicAudio && FileManager.default.fileExists(atPath: store.micAudioURL(for: meeting).path))
+                    || (meeting.hasSystemAudio && FileManager.default.fileExists(atPath: store.systemAudioURL(for: meeting).path))
+                guard hasAudio else { throw PipelineError.audioMissing }
+
+                meeting = try store.update(meeting) {
+                    $0.status = .transcribing
+                    $0.lastError = nil
+                    $0.failedStage = nil
+                    $0.sttEngineID = settings.selectedSTTEngine.rawValue
+                }
                 onUpdate(meeting, PipelineProgress(status: .transcribing, fraction: 0.05, message: "文字起こしを開始します..."))
 
                 let engine = makeTranscriptionEngine(settings: settings)
@@ -105,13 +137,22 @@ public final class MeetingPipeline: Sendable {
 
             // MARK: Step 2 - Diarization (System track only: Load -> Diarize -> Unload)
             if startStage == .fromSTT || startStage == .fromDiarization {
+                if startStage == .fromDiarization && storedMic == nil && storedSystem == nil {
+                    currentStage = .fromSTT // a retry must start from transcription
+                    throw PipelineError.transcriptMissing
+                }
+                currentStage = .fromDiarization
                 let sysURL = store.systemAudioURL(for: meeting)
-                if settings.enableDiarization && meeting.hasSystemAudio && !systemSegments.isEmpty &&
-                    FileManager.default.fileExists(atPath: sysURL.path) {
-                    meeting.status = .diarizing
-                    meeting.updatedAt = Date()
-                    try store.save(meeting)
-                    onUpdate(meeting, PipelineProgress(status: .diarizing, fraction: 0.62, message: "システム音声の話者分離を実行中..."))
+                let hasSystemAudioFile = meeting.hasSystemAudio && FileManager.default.fileExists(atPath: sysURL.path)
+                if !settings.enableDiarization || systemSegments.isEmpty {
+                    diarizationSegments = []
+                } else if hasSystemAudioFile {
+                    meeting = try store.update(meeting) {
+                        $0.status = .diarizing
+                        $0.lastError = nil
+                        $0.failedStage = nil
+                    }
+                    onUpdate(meeting, PipelineProgress(status: .diarizing, fraction: 0.62, message: "相手の声を人ごとに分けています..."))
 
                     let diarizer = FluidAudioDiarizer(modelsDirectory: modelManager.fluidAudioModelsDirectory)
                     let snapshot = meeting
@@ -120,26 +161,29 @@ public final class MeetingPipeline: Sendable {
                     }
                     await diarizer.unloadModel()
                     try store.saveIntermediate(diarizationSegments, filename: "diarization_segments.json", for: meeting)
-                } else {
-                    diarizationSegments = []
                 }
+                // Otherwise the audio was already deleted: keep the previously saved diarization result.
 
                 // MARK: Step 3 - Timestamp alignment & chronological merge
-                meeting.status = .aligning
-                onUpdate(meeting, PipelineProgress(status: .aligning, fraction: 0.85, message: "話者とタイムスタンプを突合中..."))
+                meeting = try store.update(meeting) { $0.status = .aligning }
+                onUpdate(meeting, PipelineProgress(status: .aligning, fraction: 0.85, message: "発言と話者を組み合わせています..."))
 
                 let aligned = TranscriptAligner.alignAndMerge(
                     micSegments: micSegments,
                     systemSegments: systemSegments,
                     diarizationSegments: diarizationSegments,
-                    selfDisplayName: settings.selfDisplayName,
+                    selfDisplayName: meeting.speakers.first(where: \.isSelf)?.displayName ?? settings.selfDisplayName,
                     voiceprintStore: settings.enableVoiceprintMemory ? voiceprintStore : nil,
                     voiceprintThreshold: settings.voiceprintMatchThreshold
                 )
-                meeting.segments = aligned.segments
-                meeting.speakers = aligned.speakers
-                meeting.updatedAt = Date()
-                try store.save(meeting)
+                meeting = try store.update(meeting) { latest in
+                    let selfName = latest.speakers.first(where: \.isSelf)?.displayName
+                    latest.segments = aligned.segments
+                    latest.speakers = aligned.speakers
+                    if let selfName, let idx = latest.speakers.firstIndex(where: \.isSelf) {
+                        latest.speakers[idx].displayName = selfName
+                    }
+                }
             }
 
             // MARK: Step 4 - LLM Minutes Summarization (Optional / On-demand)
@@ -147,9 +191,12 @@ public final class MeetingPipeline: Sendable {
                 (settings.autoSummarizeAfterRecording && settings.activeLLMProfile != nil)
 
             if shouldSummarize, let profile = settings.activeLLMProfile {
-                meeting.status = .summarizing
-                meeting.updatedAt = Date()
-                try store.save(meeting)
+                currentStage = .summarizeOnly
+                meeting = try store.update(meeting) {
+                    $0.status = .summarizing
+                    $0.lastError = nil
+                    $0.failedStage = nil
+                }
                 onUpdate(meeting, PipelineProgress(status: .summarizing, fraction: 0.90, message: "\(profile.name) で議事録を作成中..."))
 
                 let template = templateOverride ?? settings.activeTemplate
@@ -160,38 +207,52 @@ public final class MeetingPipeline: Sendable {
                     profile: profile,
                     apiKey: apiKey
                 )
-                meeting.summaryMarkdown = summary
-                meeting.templateID = template.id
+                meeting = try store.update(meeting) {
+                    $0.summaryMarkdown = summary
+                    $0.templateID = template.id
+                }
             }
 
-            meeting.status = .completed
-            meeting.lastError = nil
-            meeting.updatedAt = Date()
-            try store.save(meeting)
+            meeting = try store.update(meeting) {
+                $0.status = .completed
+                $0.lastError = nil
+                $0.failedStage = nil
+            }
 
             // Phase 2: Obsidian Vault / arbitrary local folder auto-export (per-meeting or Daily Note append)
             if let exportDir = settings.autoExportDirectoryPath,
                !exportDir.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                _ = try? AutoExporter.export(
-                    meeting: meeting,
-                    directoryPath: exportDir,
-                    mode: settings.autoExportMode,
-                    dailyNoteFilenameFormat: settings.dailyNoteFilenameFormat,
-                    obsidianVaultName: settings.obsidianVaultName
-                )
+                do {
+                    try AutoExporter.export(
+                        meeting: meeting,
+                        directoryPath: exportDir,
+                        mode: settings.autoExportMode,
+                        dailyNoteFilenameFormat: settings.dailyNoteFilenameFormat,
+                        obsidianVaultName: settings.obsidianVaultName
+                    )
+                } catch {
+                    onWarning?("「\(meeting.title)」の自動エクスポートに失敗しました: \(error.localizedDescription)")
+                }
             }
 
-            if settings.deleteAudioAfterProcessing && startStage == .fromSTT {
+            if settings.deleteAudioAfterProcessing && (startStage == .fromSTT || isRetryAfterFailure) {
                 try? store.deleteAudioFiles(for: &meeting)
             }
 
             onUpdate(meeting, PipelineProgress(status: .completed, fraction: 1.0, message: "処理が完了しました"))
             return meeting
         } catch {
-            meeting.status = .failed
-            meeting.lastError = error.localizedDescription
-            meeting.updatedAt = Date()
-            try? store.save(meeting)
+            // Deleted while processing: nothing to record the failure on, and it must not be recreated.
+            guard store.exists(meeting) else { throw MeetingStoreError.meetingNotFound }
+            let failedStage = currentStage
+            let message = error.localizedDescription
+            if let failed = try? store.update(meeting, {
+                $0.status = .failed
+                $0.lastError = message
+                $0.failedStage = failedStage
+            }) {
+                meeting = failed
+            }
             onUpdate(meeting, PipelineProgress(status: .failed, fraction: 0, message: error.localizedDescription))
             throw error
         }
@@ -205,8 +266,7 @@ public final class MeetingPipeline: Sendable {
                 modelsDirectory: modelManager.speechModelsDirectory,
                 appSupportRoot: store.rootDirectory,
                 binaryOverridePath: settings.speechBinaryPathOverride,
-                transcriptMode: settings.haasTranscriptMode,
-                customVocabulary: settings.effectiveHaasKeywords
+                transcriptMode: settings.haasTranscriptMode
             )
         case .parakeetTDTv3:
             return ParakeetEngine(

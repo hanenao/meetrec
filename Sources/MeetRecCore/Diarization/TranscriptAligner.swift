@@ -32,7 +32,7 @@ public enum TranscriptAligner {
             if let existing = normalizedIDMap[rawID] {
                 return existing
             }
-            let assigned = "SPEAKER_\(String(format: "%02d", nextSpeakerIndex))"
+            let assigned = speakerID(number: nextSpeakerIndex)
             nextSpeakerIndex += 1
             normalizedIDMap[rawID] = assigned
             return assigned
@@ -153,6 +153,58 @@ public enum TranscriptAligner {
         }
 
         meeting.updatedAt = Date()
+    }
+
+    /// Changes who said a single utterance.
+    public static func assignSpeaker(segmentID: UUID, to speakerID: String, meeting: inout Meeting) {
+        guard meeting.activeSpeakers.contains(where: { $0.id == speakerID }),
+              let idx = meeting.segments.firstIndex(where: { $0.id == segmentID }) else { return }
+        meeting.segments[idx].speakerID = speakerID
+        meeting.updatedAt = Date()
+    }
+
+    /// Adds a speaker the diarization did not find and returns it.
+    public static func addSpeaker(to meeting: inout Meeting) -> SpeakerProfile {
+        // Skip every number already used as an ID or a name, including merged speakers.
+        var number = 1
+        while meeting.speakers.contains(where: {
+            $0.id == speakerID(number: number) || $0.displayName == "Speaker \(number)"
+        }) {
+            number += 1
+        }
+        let profile = SpeakerProfile(id: speakerID(number: number), displayName: "Speaker \(number)")
+        meeting.speakers.append(profile)
+        return profile
+    }
+
+    /// The utterances that `alignAndMerge` joined into `segment`, or an empty array if it is a single one.
+    /// - Parameter original: the saved transcription result of the segment's track.
+    public static func utterances(in segment: TranscriptSegment, original: [TranscriptSegment]) -> [TranscriptSegment] {
+        let parts = original
+            .filter { $0.track == segment.track && $0.startTime >= segment.startTime && $0.endTime <= segment.endTime }
+            .sorted { $0.startTime < $1.startTime }
+        guard parts.count > 1,
+              parts.dropFirst().reduce(parts[0].text, { joinText($0, $1.text) }) == segment.text else { return [] }
+        return parts
+    }
+
+    /// Splits a joined segment back into its utterances so each can be given its own speaker.
+    public static func splitSegment(segmentID: UUID, original: [TranscriptSegment], meeting: inout Meeting) {
+        guard let idx = meeting.segments.firstIndex(where: { $0.id == segmentID }) else { return }
+        let segment = meeting.segments[idx]
+        let parts = utterances(in: segment, original: original).map { part in
+            var copy = part
+            copy.speakerID = segment.speakerID
+            copy.originalSpeakerID = segment.originalSpeakerID
+            return copy
+        }
+        guard !parts.isEmpty else { return }
+        meeting.segments.replaceSubrange(idx...idx, with: parts)
+        meeting.updatedAt = Date()
+    }
+
+    private static func speakerID(number: Int) -> String {
+        "SPEAKER_\(String(format: "%02d", number))"
     }
 
     /// Renames a speaker's display name.

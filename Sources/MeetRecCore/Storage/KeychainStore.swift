@@ -7,7 +7,7 @@ public enum KeychainError: Error, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .unexpectedStatus(let status):
-            return "Keychain アクセスに失敗しました (OSStatus: \(status))。"
+            return "キーチェーンを利用できませんでした (OSStatus: \(status))。"
         }
     }
 }
@@ -72,6 +72,16 @@ public final class KeychainStore: SecretStore, Sendable {
             throw KeychainError.unexpectedStatus(status)
         }
         return String(data: data, encoding: .utf8)
+    }
+
+    /// Does not read the secret itself, so macOS never asks the user to allow access.
+    public func hasSecret(account: String) -> Bool {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+        ]
+        return SecItemCopyMatching(query as CFDictionary, nil) == errSecSuccess
     }
 
     public func deleteSecret(account: String) throws {

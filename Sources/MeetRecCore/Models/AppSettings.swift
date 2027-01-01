@@ -10,11 +10,20 @@ public enum STTEngineType: String, Codable, Sendable, CaseIterable, Identifiable
     public var displayName: String {
         switch self {
         case .haasJaV15:
-            return "Haas-ja-v1.5（日本語高精度 / speech.cpp）"
+            return "日本語（Haas-ja-v1.5）"
         case .parakeetTDTv3:
-            return "Parakeet TDT v3（英語・欧州25言語 超高速 / CoreML ANE）"
+            return "英語・欧州の言語（Parakeet TDT v3）"
         case .whisperLargeV3Turbo:
-            return "Whisper large-v3-turbo（多言語 / CoreML）"
+            return "多言語（Whisper large-v3-turbo）"
+        }
+    }
+
+    /// Name without the explanation, for places that only state which engine was used.
+    public var shortName: String {
+        switch self {
+        case .haasJaV15: return "Haas-ja-v1.5"
+        case .parakeetTDTv3: return "Parakeet TDT v3"
+        case .whisperLargeV3Turbo: return "Whisper large-v3-turbo"
         }
     }
 
@@ -35,8 +44,8 @@ public enum HaasTranscriptMode: String, Codable, Sendable, CaseIterable, Identif
 
     public var displayName: String {
         switch self {
-        case .verbatim: return "逐語表記（フィラー含む）"
-        case .intended: return "意図表記（フィラー除去）"
+        case .verbatim: return "話したとおりに残す"
+        case .intended: return "読みやすく整える（「えー」などを省く）"
         }
     }
 }
@@ -61,6 +70,14 @@ public struct VocabularyEntry: Codable, Sendable, Identifiable, Equatable {
         self.aliases = aliases
     }
 
+    /// Reads a list as typed, with either Latin or Japanese commas.
+    public static func aliases(from input: String) -> [String] {
+        input
+            .split { ",、，".contains($0) }
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
     /// Formats the entry for `speech.cpp --keywords` (`term=reading` or `term`).
     public var haasKeywordFormat: String {
         let cleanTerm = term.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -81,9 +98,9 @@ public enum AutoExportMode: String, Codable, Sendable, CaseIterable, Identifiabl
     public var displayName: String {
         switch self {
         case .perMeeting:
-            return "会議ごとに個別 .md ファイルを作成"
+            return "会議ごとに 1 つのファイル"
         case .dailyNoteAppend:
-            return "デイリーノート（日付 .md）へ自動追記"
+            return "その日のノートに追記"
         }
     }
 }
@@ -91,15 +108,18 @@ public enum AutoExportMode: String, Codable, Sendable, CaseIterable, Identifiabl
 public enum LLMProviderType: String, Codable, Sendable, CaseIterable, Identifiable {
     case openAICompatible
     case anthropic
+    case anthropicAntCLI
 
     public var id: String { rawValue }
 
     public var displayName: String {
         switch self {
         case .openAICompatible:
-            return "OpenAI 互換 API（OpenAI / Gemini / Ollama / LM Studio / OpenRouter）"
+            return "OpenAI 互換 API"
         case .anthropic:
-            return "Anthropic Claude API（Messages API）"
+            return "API キー"
+        case .anthropicAntCLI:
+            return "ant コマンドでログイン（API キー不要）"
         }
     }
 }
@@ -116,6 +136,10 @@ public struct LLMProfile: Codable, Sendable, Identifiable, Equatable {
     public var maxTokens: Int
     public var timeoutSeconds: TimeInterval
     public var temperature: Double
+    /// Optional `ant --profile <name>` override when `providerType == .anthropicAntCLI`.
+    public var antProfileName: String?
+    /// Optional explicit path to the `ant` CLI binary.
+    public var antBinaryPathOverride: String?
 
     public init(
         id: UUID = UUID(),
@@ -127,7 +151,9 @@ public struct LLMProfile: Codable, Sendable, Identifiable, Equatable {
         disableThinking: Bool = false,
         maxTokens: Int = 4096,
         timeoutSeconds: TimeInterval = 180,
-        temperature: Double = 0.2
+        temperature: Double = 0.2,
+        antProfileName: String? = nil,
+        antBinaryPathOverride: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -139,6 +165,8 @@ public struct LLMProfile: Codable, Sendable, Identifiable, Equatable {
         self.maxTokens = maxTokens
         self.timeoutSeconds = timeoutSeconds
         self.temperature = temperature
+        self.antProfileName = antProfileName
+        self.antBinaryPathOverride = antBinaryPathOverride
     }
 
     public init(from decoder: Decoder) throws {
@@ -155,21 +183,50 @@ public struct LLMProfile: Codable, Sendable, Identifiable, Equatable {
             self.providerType = .openAICompatible
         }
         self.model = try c.decode(String.self, forKey: .model)
-        self.requiresAPIKey = try c.decodeIfPresent(Bool.self, forKey: .requiresAPIKey) ?? true
+        self.requiresAPIKey = try c.decodeIfPresent(Bool.self, forKey: .requiresAPIKey) ?? (self.providerType != .anthropicAntCLI)
         self.disableThinking = try c.decodeIfPresent(Bool.self, forKey: .disableThinking) ?? false
         self.maxTokens = try c.decodeIfPresent(Int.self, forKey: .maxTokens) ?? 4096
         self.timeoutSeconds = try c.decodeIfPresent(TimeInterval.self, forKey: .timeoutSeconds) ?? 180
         self.temperature = try c.decodeIfPresent(Double.self, forKey: .temperature) ?? 0.2
+        self.antProfileName = try c.decodeIfPresent(String.self, forKey: .antProfileName)
+        self.antBinaryPathOverride = try c.decodeIfPresent(String.self, forKey: .antBinaryPathOverride)
     }
 
     public var keychainAccount: String {
         "llm-profile-\(id.uuidString)"
     }
 
+    /// Returns only the API / auth modes supported by this LLM provider profile.
+    /// Anthropic-specific modes (`ant` CLI auth & Messages API) are only offered for Claude/Anthropic profiles.
+    public var supportedProviderTypes: [LLMProviderType] {
+        let lowerURL = baseURL.lowercased()
+        let lowerName = name.lowercased()
+        let isOpenRouter = lowerURL.contains("openrouter.ai") || lowerName.contains("openrouter")
+        let isAnthropicNative = !isOpenRouter && (
+            providerType == .anthropic ||
+            providerType == .anthropicAntCLI ||
+            lowerURL.contains("anthropic.com") ||
+            lowerName.contains("claude") ||
+            lowerName.contains("anthropic")
+        )
+        if isAnthropicNative {
+            return [.anthropicAntCLI, .anthropic]
+        }
+        return [.openAICompatible]
+    }
+
+    /// Whether the transcript stays on this Mac when this service summarizes it.
+    public var isLocal: Bool {
+        guard providerType == .openAICompatible, let host = URL(string: baseURL)?.host()?.lowercased() else {
+            return false
+        }
+        return ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host)
+    }
+
     public static let defaultPresets: [LLMProfile] = [
         LLMProfile(
             id: UUID(uuidString: "11111111-1111-1111-1111-111111111101")!,
-            name: "Ollama (ローカル)",
+            name: "Ollama",
             baseURL: "http://localhost:11434/v1",
             model: "qwen3:8b",
             requiresAPIKey: false,
@@ -178,7 +235,7 @@ public struct LLMProfile: Codable, Sendable, Identifiable, Equatable {
         ),
         LLMProfile(
             id: UUID(uuidString: "11111111-1111-1111-1111-111111111102")!,
-            name: "LM Studio (ローカル)",
+            name: "LM Studio",
             baseURL: "http://localhost:1234/v1",
             model: "local-model",
             requiresAPIKey: false,
@@ -186,8 +243,18 @@ public struct LLMProfile: Codable, Sendable, Identifiable, Equatable {
             timeoutSeconds: 240
         ),
         LLMProfile(
+            id: UUID(uuidString: "11111111-1111-1111-1111-111111111107")!,
+            name: "Claude（ant コマンド）",
+            providerType: .anthropicAntCLI,
+            baseURL: "https://api.anthropic.com/v1",
+            model: "claude-sonnet-5-6",
+            requiresAPIKey: false,
+            disableThinking: false,
+            maxTokens: 4096
+        ),
+        LLMProfile(
             id: UUID(uuidString: "11111111-1111-1111-1111-111111111106")!,
-            name: "Claude (Anthropic 公式 / BYOK)",
+            name: "Claude（API キー）",
             providerType: .anthropic,
             baseURL: "https://api.anthropic.com/v1",
             model: "claude-sonnet-5-6",
@@ -197,7 +264,7 @@ public struct LLMProfile: Codable, Sendable, Identifiable, Equatable {
         ),
         LLMProfile(
             id: UUID(uuidString: "11111111-1111-1111-1111-111111111103")!,
-            name: "OpenAI (BYOK)",
+            name: "OpenAI",
             baseURL: "https://api.openai.com/v1",
             model: "gpt-4.1-mini",
             requiresAPIKey: true,
@@ -205,7 +272,7 @@ public struct LLMProfile: Codable, Sendable, Identifiable, Equatable {
         ),
         LLMProfile(
             id: UUID(uuidString: "11111111-1111-1111-1111-111111111104")!,
-            name: "Gemini (OpenAI互換 / BYOK)",
+            name: "Gemini",
             baseURL: "https://generativelanguage.googleapis.com/v1beta/openai",
             model: "gemini-2.5-flash",
             requiresAPIKey: true,
@@ -213,7 +280,7 @@ public struct LLMProfile: Codable, Sendable, Identifiable, Equatable {
         ),
         LLMProfile(
             id: UUID(uuidString: "11111111-1111-1111-1111-111111111105")!,
-            name: "OpenRouter (BYOK)",
+            name: "OpenRouter",
             baseURL: "https://openrouter.ai/api/v1",
             model: "anthropic/claude-sonnet-4",
             requiresAPIKey: true,
@@ -250,6 +317,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var selectedSTTEngine: STTEngineType
     public var haasTranscriptMode: HaasTranscriptMode
     public var enableDiarization: Bool
+    /// Provisional transcript while recording. Off by default: it keeps models loaded during the meeting.
+    public var enableLiveTranscription: Bool
     public var autoSummarizeAfterRecording: Bool
     public var deleteAudioAfterProcessing: Bool
     public var selectedLLMProfileID: UUID?
@@ -278,6 +347,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         selectedSTTEngine: STTEngineType = .haasJaV15,
         haasTranscriptMode: HaasTranscriptMode = .intended,
         enableDiarization: Bool = true,
+        enableLiveTranscription: Bool = false,
         autoSummarizeAfterRecording: Bool = false,
         deleteAudioAfterProcessing: Bool = false,
         selectedLLMProfileID: UUID? = nil,
@@ -300,6 +370,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.selectedSTTEngine = selectedSTTEngine
         self.haasTranscriptMode = haasTranscriptMode
         self.enableDiarization = enableDiarization
+        self.enableLiveTranscription = enableLiveTranscription
         self.autoSummarizeAfterRecording = autoSummarizeAfterRecording
         self.deleteAudioAfterProcessing = deleteAudioAfterProcessing
         self.selectedLLMProfileID = selectedLLMProfileID
@@ -325,6 +396,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.selectedSTTEngine = try c.decodeIfPresent(STTEngineType.self, forKey: .selectedSTTEngine) ?? .haasJaV15
         self.haasTranscriptMode = try c.decodeIfPresent(HaasTranscriptMode.self, forKey: .haasTranscriptMode) ?? .intended
         self.enableDiarization = try c.decodeIfPresent(Bool.self, forKey: .enableDiarization) ?? true
+        self.enableLiveTranscription = try c.decodeIfPresent(Bool.self, forKey: .enableLiveTranscription) ?? false
         self.autoSummarizeAfterRecording = try c.decodeIfPresent(Bool.self, forKey: .autoSummarizeAfterRecording) ?? false
         self.deleteAudioAfterProcessing = try c.decodeIfPresent(Bool.self, forKey: .deleteAudioAfterProcessing) ?? false
         self.selectedLLMProfileID = try c.decodeIfPresent(UUID.self, forKey: .selectedLLMProfileID)

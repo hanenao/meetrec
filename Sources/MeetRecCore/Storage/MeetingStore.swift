@@ -1,5 +1,17 @@
 import Foundation
 
+public enum MeetingStoreError: Error, LocalizedError, Equatable {
+    /// The meeting's directory no longer exists (e.g. deleted by the user while it was being processed).
+    case meetingNotFound
+
+    public var errorDescription: String? {
+        switch self {
+        case .meetingNotFound:
+            return "会議データが見つかりません（削除された可能性があります）。"
+        }
+    }
+}
+
 /// Local file-based meeting & settings repository.
 /// Layout:
 ///   <root>/settings.json
@@ -13,6 +25,9 @@ public final class MeetingStore: Sendable {
     public let modelsDirectory: URL
     public let binDirectory: URL
     public let settingsURL: URL
+
+    /// Serializes read-modify-write of meeting files between the UI (edits) and the background pipeline.
+    private let writeLock = NSLock()
 
     private let encoder: JSONEncoder = {
         let e = JSONEncoder()
@@ -118,12 +133,60 @@ public final class MeetingStore: Sendable {
 
     // MARK: - CRUD
 
+    /// Writes the whole meeting, creating its directory if needed.
+    /// To change an existing meeting use `update(_:_:)`, which neither loses concurrent edits nor revives a deleted one.
     public func save(_ meeting: Meeting) throws {
-        let dir = directoryURL(for: meeting)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try writeLock.withLock {
+            let dir = directoryURL(for: meeting)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try writeFiles(for: meeting, in: dir)
+        }
+    }
 
+    /// Atomically applies `mutate` to the latest on-disk version of the meeting and returns the result.
+    /// Throws `MeetingStoreError.meetingNotFound` if the meeting has been deleted.
+    @discardableResult
+    public func update(_ meeting: Meeting, _ mutate: (inout Meeting) throws -> Void) throws -> Meeting {
+        try writeLock.withLock {
+            var latest = try readMeeting(in: directoryURL(for: meeting))
+            try mutate(&latest)
+            latest.updatedAt = Date()
+            try writeFiles(for: latest, in: directoryURL(for: meeting))
+            return latest
+        }
+    }
+
+    /// Loads the latest on-disk version, or `nil` if the meeting has been deleted.
+    public func reload(_ meeting: Meeting) -> Meeting? {
+        writeLock.withLock { try? readMeeting(in: directoryURL(for: meeting)) }
+    }
+
+    /// Utterances of both tracks as transcribed, before neighbouring ones by the same speaker were joined.
+    public func loadOriginalUtterances(for meeting: Meeting) -> [TranscriptSegment] {
+        ["mic_segments.json", "system_segments.json"].flatMap {
+            loadIntermediate([TranscriptSegment].self, filename: $0, for: meeting) ?? []
+        }
+    }
+
+    public func exists(_ meeting: Meeting) -> Bool {
+        FileManager.default.fileExists(atPath: metaURL(in: directoryURL(for: meeting)).path)
+    }
+
+    private func metaURL(in dir: URL) -> URL {
+        dir.appendingPathComponent("meta.json")
+    }
+
+    private func readMeeting(in dir: URL) throws -> Meeting {
+        let url = metaURL(in: dir)
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            throw MeetingStoreError.meetingNotFound
+        }
+        return try decoder.decode(Meeting.self, from: Data(contentsOf: url))
+    }
+
+    private func writeFiles(for meeting: Meeting, in dir: URL) throws {
         let metaData = try encoder.encode(meeting)
-        try metaData.write(to: dir.appendingPathComponent("meta.json"), options: .atomic)
+        try metaData.write(to: metaURL(in: dir), options: .atomic)
 
         let transcriptData = try encoder.encode(meeting.segments)
         try transcriptData.write(to: dir.appendingPathComponent("transcript.json"), options: .atomic)
@@ -160,10 +223,13 @@ public final class MeetingStore: Sendable {
         return loaded.sorted { $0.createdAt > $1.createdAt }
     }
 
-    public func delete(_ meeting: Meeting) throws {
-        let dir = directoryURL(for: meeting)
-        if FileManager.default.fileExists(atPath: dir.path) {
-            try FileManager.default.removeItem(at: dir)
+    /// Moves the meeting's directory to the Trash so an accidental deletion can be undone from Finder.
+    public func moveToTrash(_ meeting: Meeting) throws {
+        try writeLock.withLock {
+            let dir = directoryURL(for: meeting)
+            if FileManager.default.fileExists(atPath: dir.path) {
+                try FileManager.default.trashItem(at: dir, resultingItemURL: nil)
+            }
         }
     }
 
@@ -177,10 +243,10 @@ public final class MeetingStore: Sendable {
         if fm.fileExists(atPath: sys.path) {
             try fm.removeItem(at: sys)
         }
-        meeting.hasMicAudio = false
-        meeting.hasSystemAudio = false
-        meeting.updatedAt = Date()
-        try save(meeting)
+        meeting = try update(meeting) {
+            $0.hasMicAudio = false
+            $0.hasSystemAudio = false
+        }
     }
 
     public func saveIntermediate<T: Encodable>(_ value: T, filename: String, for meeting: Meeting) throws {

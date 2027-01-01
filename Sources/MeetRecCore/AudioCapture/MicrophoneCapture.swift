@@ -20,11 +20,15 @@ public enum MicrophoneCaptureError: Error, LocalizedError {
 public final class MicrophoneCapture: @unchecked Sendable {
     public typealias SamplesHandler = @Sendable (UnsafeBufferPointer<Float>, TimeInterval) -> Void
 
+    private struct ObserverBox: @unchecked Sendable {
+        let value: NSObjectProtocol
+    }
+
     private let engine = AVAudioEngine()
     private let targetFormat: AVAudioFormat
     private let lock = OSAllocatedUnfairLock()
     private var isRunning = false
-    private var configObserver: NSObjectProtocol?
+    private var configObserver: ObserverBox?
     private var onSamples: SamplesHandler?
     private var startUptime: TimeInterval = 0
 
@@ -45,38 +49,56 @@ public final class MicrophoneCapture: @unchecked Sendable {
         referenceStartUptime: TimeInterval,
         onSamples: @escaping SamplesHandler
     ) throws {
-        try lock.withLock {
-            guard !isRunning else { return }
+        let shouldStart = lock.withLock { () -> Bool in
+            guard !isRunning else { return false }
             self.onSamples = onSamples
             self.startUptime = referenceStartUptime
-            try installTapAndStartLocked()
-            isRunning = true
+            self.isRunning = true
+            return true
+        }
+        guard shouldStart else { return }
 
-            configObserver = NotificationCenter.default.addObserver(
+        do {
+            try installTapAndStart(referenceStartUptime: referenceStartUptime, handler: onSamples)
+            let observer = ObserverBox(value: NotificationCenter.default.addObserver(
                 forName: .AVAudioEngineConfigurationChange,
                 object: engine,
                 queue: nil
             ) { [weak self] _ in
                 self?.handleConfigurationChange()
+            })
+            lock.withLock {
+                self.configObserver = observer
             }
+        } catch {
+            lock.withLock {
+                self.isRunning = false
+                self.onSamples = nil
+            }
+            throw error
         }
     }
 
     public func stop() {
-        lock.withLock {
-            guard isRunning else { return }
+        let observer: ObserverBox? = lock.withLock {
+            guard isRunning else { return nil }
             isRunning = false
-            if let observer = configObserver {
-                NotificationCenter.default.removeObserver(observer)
-                configObserver = nil
-            }
-            engine.inputNode.removeTap(onBus: 0)
-            engine.stop()
             onSamples = nil
+            let obs = configObserver
+            configObserver = nil
+            return obs
         }
+        if let observer {
+            NotificationCenter.default.removeObserver(observer.value)
+        }
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
     }
 
-    private func installTapAndStartLocked() throws {
+    private func installTapAndStart(
+        referenceStartUptime: TimeInterval,
+        handler: @escaping SamplesHandler
+    ) throws {
         let inputNode = engine.inputNode
         let inputFormat = inputNode.outputFormat(forBus: 0)
         guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
@@ -88,14 +110,11 @@ public final class MicrophoneCapture: @unchecked Sendable {
         }
 
         let targetFormat = self.targetFormat
-        let startUptime = self.startUptime
-        let handler = self.onSamples
 
         inputNode.removeTap(onBus: 0)
         inputNode.installTap(onBus: 0, bufferSize: 2048, format: inputFormat) { buffer, _ in
-            guard let handler else { return }
             let now = ProcessInfo.processInfo.systemUptime
-            let elapsed = max(0, now - startUptime)
+            let elapsed = max(0, now - referenceStartUptime)
 
             let ratio = targetFormat.sampleRate / inputFormat.sampleRate
             let estimatedCapacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 64
@@ -131,11 +150,13 @@ public final class MicrophoneCapture: @unchecked Sendable {
     }
 
     private func handleConfigurationChange() {
-        lock.withLock {
-            guard isRunning else { return }
-            engine.inputNode.removeTap(onBus: 0)
-            engine.stop()
-            try? installTapAndStartLocked()
+        let params: (TimeInterval, SamplesHandler)? = lock.withLock {
+            guard isRunning, let handler = onSamples else { return nil }
+            return (startUptime, handler)
         }
+        guard let (uptime, handler) = params else { return }
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        try? installTapAndStart(referenceStartUptime: uptime, handler: handler)
     }
 }

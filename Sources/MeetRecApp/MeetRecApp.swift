@@ -4,54 +4,61 @@ import SwiftUI
 
 @main
 struct MeetRecApp: App {
+    @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
     @StateObject private var appState = AppState()
+    @Environment(\.openWindow) private var openWindow
 
     var body: some Scene {
-        WindowGroup("MeetRec", id: "main") {
+        // Not a WindowGroup, which would open another copy each time the menu bar asks for the main window.
+        Window("MeetRec", id: "main") {
             MainContentView()
                 .environmentObject(appState)
                 .frame(minWidth: 960, minHeight: 620)
                 .sheet(isPresented: $appState.showOnboarding) {
                     OnboardingView()
                         .environmentObject(appState)
-                        .frame(width: 680, height: 540)
                 }
         }
-        .commands {
-            CommandGroup(after: .newItem) {
-                Button(appState.isRecording ? "録音を停止" : "録音を開始") {
-                    appState.toggleRecording()
-                }
-                .keyboardShortcut("r", modifiers: [.command, .shift])
-            }
-        }
+        .commands { MeetRecCommands(appState: appState) }
 
         MenuBarExtra {
             MenuBarView()
                 .environmentObject(appState)
         } label: {
-            if appState.isRecording {
-                HStack(spacing: 4) {
-                    Image(systemName: "record.circle.fill")
-                        .symbolRenderingMode(.multicolor)
-                    Text(shortElapsed(appState.recordingElapsed))
-                        .monospacedDigit()
+            menuBarLabel
+                // The menu bar item exists from launch on, even while the main window is closed.
+                .onAppear {
+                    appDelegate.openMainWindow = { openWindow(id: "main") }
                 }
-            } else if appState.processingMeetingID != nil {
-                Image(systemName: "waveform.badge.magnifyingglass")
-            } else if appState.detectedMeetingApp != nil {
-                Image(systemName: "waveform.badge.plus")
-                    .symbolRenderingMode(.multicolor)
-            } else {
-                Image(systemName: "waveform.circle")
-            }
         }
         .menuBarExtraStyle(.window)
 
         Settings {
             SettingsView()
                 .environmentObject(appState)
-                .frame(width: 720, height: 540)
+                .frame(width: 800, height: 600)
+        }
+    }
+
+    private var menuBarLabel: some View {
+        Group {
+            if appState.isRecording {
+                HStack(spacing: 4) {
+                    Image(nsImage: MenuBarIconRenderer.makeIcon(badge: .recording))
+                    Text(shortElapsed(appState.recordingElapsed))
+                        .monospacedDigit()
+                    if !appState.recordingIssues.isEmpty {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .accessibilityLabel("録音に問題があります")
+                    }
+                }
+            } else if appState.processingMeetingID != nil {
+                Image(nsImage: MenuBarIconRenderer.makeIcon(badge: .processing))
+            } else if appState.detectedMeetingApp != nil {
+                Image(nsImage: MenuBarIconRenderer.makeIcon(badge: .meetingDetected))
+            } else {
+                Image(nsImage: MenuBarIconRenderer.makeIcon(badge: .none))
+            }
         }
     }
 
@@ -61,4 +68,20 @@ struct MeetRecApp: App {
         let s = total % 60
         return String(format: "%02d:%02d", m, s)
     }
+}
+
+private final class AppDelegate: NSObject, NSApplicationDelegate {
+    var openMainWindow: (() -> Void)?
+
+    /// Clicking the Dock icon does not bring back a closed main window by itself.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        guard !sender.windows.contains(where: { $0.canBecomeMain && ($0.isVisible || $0.isMiniaturized) }) else {
+            return true
+        }
+        openMainWindow?()
+        return false
+    }
+
+    /// SwiftUI quits an app when its only `Window` closes; recording and processing go on in the menu bar.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 }

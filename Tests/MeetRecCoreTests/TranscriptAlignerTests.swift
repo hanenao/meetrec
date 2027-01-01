@@ -63,4 +63,60 @@ struct TranscriptAlignerTests {
         #expect(meeting.displayName(for: "SPEAKER_01") == "田中")
         #expect(meeting.displayName(for: "SPEAKER_02") == "田中")
     }
+
+    /// Three utterances that a single-speaker diarization joined into one segment.
+    private func makeCollapsedMeeting() -> (meeting: Meeting, original: [TranscriptSegment]) {
+        let original = [
+            TranscriptSegment(track: .system, startTime: 0, endTime: 1, text: "開始します。", speakerID: "UNKNOWN"),
+            TranscriptSegment(track: .system, startTime: 1.2, endTime: 2, text: "資料は?", speakerID: "UNKNOWN"),
+            TranscriptSegment(track: .system, startTime: 2.1, endTime: 3, text: "OK", speakerID: "UNKNOWN"),
+            TranscriptSegment(track: .system, startTime: 10, endTime: 11, text: "別の発言", speakerID: "UNKNOWN"),
+        ]
+        let aligned = TranscriptAligner.alignAndMerge(
+            micSegments: [],
+            systemSegments: original,
+            diarizationSegments: [DiarizationSegment(speakerID: "S1", startTime: 0, endTime: 11)]
+        )
+        return (Meeting(title: "t", directoryName: "d", speakers: aligned.speakers, segments: aligned.segments), original)
+    }
+
+    @Test("A joined segment can be split back and its utterances given to other speakers")
+    func splitsAndReassigns() throws {
+        var (meeting, original) = makeCollapsedMeeting()
+        #expect(meeting.segments.count == 2)
+        #expect(TranscriptAligner.utterances(in: meeting.segments[1], original: original).isEmpty)
+
+        TranscriptAligner.splitSegment(segmentID: meeting.segments[0].id, original: original, meeting: &meeting)
+        #expect(meeting.segments.map(\.text) == ["開始します。", "資料は?", "OK", "別の発言"])
+        #expect(meeting.segments.allSatisfy { $0.speakerID == "SPEAKER_01" })
+
+        let added = TranscriptAligner.addSpeaker(to: &meeting)
+        #expect(added.id == "SPEAKER_02")
+        #expect(added.displayName == "Speaker 2")
+        TranscriptAligner.assignSpeaker(segmentID: meeting.segments[1].id, to: added.id, meeting: &meeting)
+        TranscriptAligner.assignSpeaker(segmentID: meeting.segments[2].id, to: "no-such-speaker", meeting: &meeting)
+        #expect(meeting.segments.map(\.speakerID) == ["SPEAKER_01", "SPEAKER_02", "SPEAKER_01", "SPEAKER_01"])
+        #expect(meeting.segments[1].originalSpeakerID == "SPEAKER_01")
+    }
+
+    @Test("A segment is not split when the saved utterances no longer match its text")
+    func doesNotSplitMismatchedText() {
+        var (meeting, original) = makeCollapsedMeeting()
+        meeting.segments[0].text = "別の文字起こし"
+        let before = meeting.segments
+        TranscriptAligner.splitSegment(segmentID: before[0].id, original: original, meeting: &meeting)
+        #expect(meeting.segments == before)
+    }
+
+    @Test("New speakers never reuse the number of a merged or renamed speaker")
+    func newSpeakerNumberIsUnique() {
+        var meeting = Meeting(title: "t", directoryName: "d", speakers: [
+            SpeakerProfile(id: "self", displayName: "自分", isSelf: true),
+            SpeakerProfile(id: "SPEAKER_01", displayName: "田中"),
+            SpeakerProfile(id: "SPEAKER_02", displayName: "Speaker 2", mergedIntoID: "SPEAKER_01"),
+            SpeakerProfile(id: "UNKNOWN", displayName: "Speaker 3"),
+        ])
+        #expect(TranscriptAligner.addSpeaker(to: &meeting).id == "SPEAKER_04")
+        #expect(TranscriptAligner.addSpeaker(to: &meeting).id == "SPEAKER_05")
+    }
 }

@@ -28,7 +28,7 @@ public final class ParakeetEngine: TranscriptionEngine, @unchecked Sendable {
             throw TranscriptionError.audioFileMissing(audioURL)
         }
 
-        progress?(0.1, "Parakeet TDT v3 モデルをロード中（CoreML / ANE）...")
+        progress?(0.1, "文字起こしのモデルを読み込んでいます...")
         try FileManager.default.createDirectory(at: modelsDirectory, withIntermediateDirectories: true)
 
         let models = try await AsrModels.downloadAndLoad(
@@ -38,7 +38,7 @@ public final class ParakeetEngine: TranscriptionEngine, @unchecked Sendable {
         let asr = AsrManager(config: .default, models: models)
         self.manager = asr
 
-        progress?(0.4, "Parakeet TDT v3 で \(track == .microphone ? "マイク" : "システム")音声を文字起こし中...")
+        progress?(0.4, "\(track == .microphone ? "自分" : "相手")の声を文字起こししています...")
         var decoderState = TdtDecoderState.make()
         let result = try await asr.transcribe(audioURL, decoderState: &decoderState)
 
@@ -55,7 +55,7 @@ public final class ParakeetEngine: TranscriptionEngine, @unchecked Sendable {
             segments = VocabularyPostProcessor.apply(entries: vocabularyEntries, to: segments)
         }
 
-        progress?(0.95, "Parakeet TDT v3 モデルをメモリから解放中...")
+        progress?(0.95, "文字起こしの結果をまとめています...")
         await unloadModel()
         return segments
     }
@@ -142,28 +142,24 @@ public final class ParakeetEngine: TranscriptionEngine, @unchecked Sendable {
 /// Normalizes known aliases / misrecognitions using user-defined custom vocabulary entries.
 public enum VocabularyPostProcessor {
     public static func apply(entries: [VocabularyEntry], to segments: [TranscriptSegment]) -> [TranscriptSegment] {
-        let activeEntries = entries.filter {
-            !$0.term.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !$0.aliases.isEmpty
-        }
-        guard !activeEntries.isEmpty else { return segments }
-
-        return segments.map { seg in
+        segments.map { seg in
             var copy = seg
-            var text = seg.text
-            for entry in activeEntries {
-                let replacement = entry.term.trimmingCharacters(in: .whitespacesAndNewlines)
-                for alias in entry.aliases {
-                    let cleanAlias = alias.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !cleanAlias.isEmpty, cleanAlias != replacement else { continue }
-                    text = text.replacingOccurrences(
-                        of: cleanAlias,
-                        with: replacement,
-                        options: [.caseInsensitive]
-                    )
-                }
-            }
-            copy.text = text
+            copy.text = apply(entries: entries, to: seg.text)
             return copy
         }
+    }
+
+    public static func apply(entries: [VocabularyEntry], to original: String) -> String {
+        var text = original
+        for entry in entries {
+            let replacement = entry.term.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !replacement.isEmpty else { continue }
+            for alias in entry.aliases {
+                let cleanAlias = alias.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !cleanAlias.isEmpty, cleanAlias != replacement else { continue }
+                text = text.replacingOccurrences(of: cleanAlias, with: replacement, options: [.caseInsensitive])
+            }
+        }
+        return text
     }
 }

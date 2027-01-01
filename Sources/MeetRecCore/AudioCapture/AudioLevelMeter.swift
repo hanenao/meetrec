@@ -7,11 +7,13 @@ public struct AudioMeterSnapshot: Sendable, Equatable {
     public let micWaveform: [Float]
     public let systemWaveform: [Float]
 
+    public static let defaultHistoryCount = 48
+
     public static let silent = AudioMeterSnapshot(
         micLevel: 0,
         systemLevel: 0,
-        micWaveform: Array(repeating: 0, count: 24),
-        systemWaveform: Array(repeating: 0, count: 24)
+        micWaveform: Array(repeating: 0, count: defaultHistoryCount),
+        systemWaveform: Array(repeating: 0, count: defaultHistoryCount)
     )
 }
 
@@ -26,7 +28,7 @@ public final class AudioLevelMeter: Sendable {
     private let historyCount: Int
     private let state: OSAllocatedUnfairLock<State>
 
-    public init(historyCount: Int = 24) {
+    public init(historyCount: Int = AudioMeterSnapshot.defaultHistoryCount) {
         self.historyCount = max(8, historyCount)
         self.state = OSAllocatedUnfairLock(
             initialState: State(

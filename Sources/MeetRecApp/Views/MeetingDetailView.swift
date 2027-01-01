@@ -1,193 +1,207 @@
 import MeetRecCore
 import SwiftUI
 
+enum MeetingDetailTab: String, CaseIterable, Identifiable {
+    case summary = "議事録"
+    case transcript = "文字起こし"
+    var id: String { rawValue }
+
+    /// Coming from a search, the tab in which the term can be seen.
+    static func initial(for meeting: Meeting?, match: MeetingSearchResult? = nil) -> MeetingDetailTab {
+        if let match, !match.segmentIDs.isEmpty { return .transcript }
+        return meeting?.hasSummary == true ? .summary : .transcript
+    }
+}
+
 struct MeetingDetailView: View {
     @EnvironmentObject private var appState: AppState
-    @StateObject private var playback = AudioPlaybackController()
+    /// Not observed here, so playing does not redraw the whole page several times a second.
+    @State private var playback = AudioPlaybackController()
 
     let meeting: Meeting
+    @Binding var tab: MeetingDetailTab
+    /// Set while the search matches utterances of this meeting.
+    let matches: MatchNavigator?
+    let onCreateSummary: () -> Void
 
-    @State private var editableTitle: String = ""
-    @State private var selectedTab: DetailTab = .transcript
-    @State private var selectedTemplateID: UUID = PromptTemplates.regularMeeting.id
-    @State private var renamingSpeaker: SpeakerProfile?
-    @State private var renameDraft: String = ""
-
-    enum DetailTab: String, CaseIterable, Identifiable {
-        case transcript = "文字起こし"
-        case summary = "議事録・要約"
-        var id: String { rawValue }
-    }
+    @State private var pendingRerun: PipelineStartStage?
 
     var body: some View {
         VStack(spacing: 0) {
-            headerSection
-            Divider()
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    MeetingTitleField(meeting: meeting)
+                    Text(metadataText)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
 
-            if appState.processingMeetingID == meeting.id, let progress = appState.pipelineProgress {
-                processingBanner(progress)
-                Divider()
-            } else if let err = meeting.lastError, meeting.status == .failed {
-                errorBanner(err)
-                Divider()
-            }
+                if appState.processingMeetingID == meeting.id, let progress = appState.pipelineProgress {
+                    processingBanner(progress)
+                } else if let err = meeting.lastError, meeting.status == .failed {
+                    errorBanner(err)
+                }
 
-            if meeting.hasMicAudio || meeting.hasSystemAudio {
-                audioPlayerBar
-                Divider()
-            }
-
-            if !meeting.activeSpeakers.isEmpty {
-                speakerStrip
-                Divider()
-            }
-
-            Picker("", selection: $selectedTab) {
-                ForEach(DetailTab.allCases) { tab in
-                    Text(tab.rawValue).tag(tab)
+                if let matches {
+                    MatchBar(matches: matches)
                 }
             }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
+            .readingColumn()
+            .padding(.top, 20)
+            .padding(.bottom, 12)
 
             Group {
-                switch selectedTab {
+                switch tab {
                 case .transcript:
-                    transcriptListView
+                    transcriptContent
                 case .summary:
-                    summaryView
+                    summaryContent
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .onAppear {
-            editableTitle = meeting.title
-            selectedTemplateID = meeting.templateID ?? appState.settings.selectedTemplateID
-            if meeting.summaryMarkdown != nil && meeting.segments.isEmpty {
-                selectedTab = .summary
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if hasAudio {
+                    PlayerBar(playback: playback)
+                }
             }
-            playback.selectedTrack = meeting.hasSystemAudio ? .system : .microphone
-            playback.load(url: currentAudioURL)
+        }
+        .toolbar { toolbarContent }
+        .focusedSceneValue(\.meetingTab, $tab)
+        .focusedSceneValue(\.playback, hasAudio ? playback : nil)
+        .focusedSceneValue(\.matchNavigator, matches)
+        // Also reloads when the audio is deleted after processing.
+        .onChange(of: hasAudio, initial: true) {
+            playback.load(audioURLs)
         }
         .onDisappear {
             playback.stop()
         }
-        .sheet(item: $renamingSpeaker) { speaker in
-            VStack(alignment: .leading, spacing: 14) {
-                Text("話者名の変更")
-                    .font(.headline)
-                TextField("新しい話者名", text: $renameDraft)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit { commitRename() }
-                HStack {
-                    Spacer()
-                    Button("キャンセル") { renamingSpeaker = nil }
-                    Button("保存") { commitRename() }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(renameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
+        .confirmationDialog(
+            "\(pendingRerun?.retryLabel ?? "")しますか？",
+            isPresented: Binding(get: { pendingRerun != nil }, set: { if !$0 { pendingRerun = nil } }),
+            presenting: pendingRerun
+        ) { stage in
+            Button("再実行", role: .destructive) {
+                appState.runPipeline(for: meeting, startStage: stage)
             }
-            .padding(20)
-            .frame(width: 340)
+            Button("キャンセル", role: .cancel) {}
+        } message: { _ in
+            Text("付けた話者名と話者の統合はリセットされます。")
         }
     }
 
-    private var currentAudioURL: URL? {
-        switch playback.selectedTrack {
-        case .microphone:
-            return meeting.hasMicAudio ? appState.store.micAudioURL(for: meeting) : nil
-        case .system:
-            return meeting.hasSystemAudio ? appState.store.systemAudioURL(for: meeting) : nil
+    // MARK: - Toolbar
+
+    @ToolbarContentBuilder
+    private var toolbarContent: some ToolbarContent {
+        ToolbarItem(placement: .principal) {
+            Picker("表示", selection: $tab) {
+                ForEach(MeetingDetailTab.allCases) { tab in
+                    Text(tab.rawValue).tag(tab)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 200)
+        }
+
+        ToolbarItemGroup(placement: .primaryAction) {
+            shareMenu
+            actionMenu
         }
     }
 
-    private var selectedTemplate: PromptTemplate {
-        appState.settings.templates.first(where: { $0.id == selectedTemplateID })
-            ?? appState.settings.activeTemplate
-    }
-
-    private var headerSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 10) {
-                TextField("会議タイトル", text: $editableTitle)
-                    .font(.title2.weight(.bold))
-                    .textFieldStyle(.plain)
-                    .onSubmit {
-                        appState.updateTitle(editableTitle, for: meeting.id)
-                    }
-
-                StatusBadge(status: meeting.status)
+    private var shareMenu: some View {
+        Menu {
+            Button("議事録をコピー") {
+                appState.copySummary(of: meeting)
             }
-
-            HStack(spacing: 12) {
-                Label(meeting.createdAt.formatted(date: .abbreviated, time: .shortened), systemImage: "calendar")
-                Label(TimeFormatting.formatDuration(meeting.durationSeconds), systemImage: "clock")
-                Label(meeting.sttEngineID, systemImage: "cpu")
-
-                Spacer()
-
-                Picker("テンプレート", selection: $selectedTemplateID) {
-                    ForEach(appState.settings.templates) { tpl in
-                        Text(tpl.name).tag(tpl.id)
-                    }
-                }
-                .labelsHidden()
-                .frame(width: 150)
-
-                Button {
-                    appState.copyPromptWithTranscript(for: meeting, template: selectedTemplate)
-                } label: {
-                    Label("プロンプト付きコピー", systemImage: "doc.on.doc")
-                }
-                .disabled(meeting.segments.isEmpty)
-
-                Button {
-                    if appState.settings.activeLLMProfile == nil {
-                        appState.errorMessage = "LLM プロファイルが未設定です。設定の「LLM 連携」から Ollama や BYOK API を設定するか、「プロンプト付きコピー」をご利用ください。"
-                    } else {
-                        appState.runPipeline(for: meeting, startStage: .summarizeOnly, templateOverride: selectedTemplate)
-                        selectedTab = .summary
-                    }
-                } label: {
-                    Label("議事録作成", systemImage: "sparkles")
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(meeting.segments.isEmpty || appState.processingMeetingID != nil)
-
-                Menu {
-                    Button("Markdown 書き出し...") {
-                        appState.exportMarkdownWithSavePanel(for: meeting)
-                    }
-                    if appState.settings.autoExportDirectoryPath != nil {
-                        Button("連携フォルダへ今すぐエクスポート") {
-                            appState.exportToConfiguredFolderNow(for: meeting, openInObsidian: false)
-                        }
-                        Button("Obsidian へ保存して開く") {
-                            appState.exportToConfiguredFolderNow(for: meeting, openInObsidian: true)
-                        }
-                    }
-                    Button("Finder で会議フォルダを開く") {
-                        appState.revealMeetingInFinder(meeting)
-                    }
-                    Divider()
-                    Button("文字起こしから再実行") {
-                        appState.runPipeline(for: meeting, startStage: .fromSTT)
-                    }
-                    Button("話者分離・突合のみ再実行") {
-                        appState.runPipeline(for: meeting, startStage: .fromDiarization)
-                    }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                }
-                .menuStyle(.borderlessButton)
-                .frame(width: 28)
+            .disabled(!meeting.hasSummary)
+            Button("プロンプト付きコピー") {
+                appState.copyPromptWithTranscript(for: meeting)
             }
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            .disabled(meeting.segments.isEmpty)
+            Divider()
+            Button("Markdown を書き出す...") {
+                appState.exportMarkdownWithSavePanel(for: meeting)
+            }
+            if appState.settings.autoExportDirectoryPath != nil {
+                Button("連携フォルダへ書き出す") {
+                    appState.exportToConfiguredFolderNow(for: meeting, openInObsidian: false)
+                }
+                Button("Obsidian に保存して開く") {
+                    appState.exportToConfiguredFolderNow(for: meeting, openInObsidian: true)
+                }
+            }
+        } label: {
+            Label("共有", systemImage: "square.and.arrow.up")
         }
-        .padding(16)
+        .help("コピーと書き出し")
     }
+
+    private var actionMenu: some View {
+        Menu {
+            Button(meeting.hasSummary ? "議事録を作り直す" : "議事録を作成", action: onCreateSummary)
+                .disabled(!appState.canCreateSummary(for: meeting))
+            Button("文字起こしから再実行") {
+                requestRerun(.fromSTT)
+            }
+            .disabled(!canRerun || !hasAudio)
+            Button("話者の判別だけ再実行") {
+                requestRerun(.fromDiarization)
+            }
+            .disabled(!canRerun || meeting.segments.isEmpty)
+            Divider()
+            Button("Finder で開く") {
+                appState.revealMeetingInFinder(meeting)
+            }
+        } label: {
+            Label("その他の操作", systemImage: "ellipsis.circle")
+        }
+        .help("作り直しと再実行")
+    }
+
+    // MARK: - State
+
+    private var hasAudio: Bool { meeting.hasMicAudio || meeting.hasSystemAudio }
+
+    private var audioURLs: [AudioTrack: URL] {
+        var urls: [AudioTrack: URL] = [:]
+        if meeting.hasMicAudio { urls[.microphone] = appState.store.micAudioURL(for: meeting) }
+        if meeting.hasSystemAudio { urls[.system] = appState.store.systemAudioURL(for: meeting) }
+        return urls
+    }
+
+    private var canRerun: Bool { appState.canRunPipeline(for: meeting) }
+
+    private func requestRerun(_ stage: PipelineStartStage) {
+        if meeting.segments.isEmpty {
+            appState.runPipeline(for: meeting, startStage: stage)
+        } else {
+            pendingRerun = stage
+        }
+    }
+
+    private func retryFailedStage() {
+        if meeting.retryStage == .summarizeOnly {
+            onCreateSummary()
+        } else {
+            requestRerun(meeting.retryStage)
+        }
+    }
+
+    private var metadataText: String {
+        var parts = [meeting.createdAt.formatted(.dateTime.year().month(.defaultDigits).day().hour().minute())]
+        if meeting.durationSeconds > 0 {
+            parts.append(TimeFormatting.displayDuration(meeting.durationSeconds))
+        }
+        if !meeting.segments.isEmpty {
+            parts.append("\(meeting.activeSpeakers.count)人")
+        }
+        return parts.joined(separator: "・")
+    }
+
+    // MARK: - Banners
 
     private func processingBanner(_ progress: PipelineProgress) -> some View {
         HStack(spacing: 12) {
@@ -199,9 +213,8 @@ struct MeetingDetailView: View {
                 ProgressView(value: progress.fraction)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(.blue.opacity(0.08))
+        .padding(12)
+        .background(.blue.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
     }
 
     private func errorBanner(_ message: String) -> some View {
@@ -212,231 +225,82 @@ struct MeetingDetailView: View {
                 .font(.caption)
                 .lineLimit(3)
             Spacer()
-            Button("再実行") {
-                appState.runPipeline(for: meeting, startStage: .fromSTT)
+            Button(meeting.retryStage.retryLabel) {
+                retryFailedStage()
             }
+            .disabled(!canRerun)
             .buttonStyle(.bordered)
             .controlSize(.small)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(.orange.opacity(0.1))
+        .padding(12)
+        .background(.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
     }
 
-    private var audioPlayerBar: some View {
-        HStack(spacing: 12) {
-            Button {
-                playback.togglePlayPause(url: currentAudioURL)
-            } label: {
-                Image(systemName: playback.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                    .font(.title2)
-            }
-            .buttonStyle(.plain)
+    // MARK: - Content
 
-            Picker("トラック", selection: $playback.selectedTrack) {
-                if meeting.hasSystemAudio {
-                    Text("システム音声（相手）").tag(AudioTrack.system)
-                }
-                if meeting.hasMicAudio {
-                    Text("マイク（自分）").tag(AudioTrack.microphone)
-                }
-            }
-            .labelsHidden()
-            .frame(width: 170)
-            .onChange(of: playback.selectedTrack) { _, _ in
-                playback.load(url: currentAudioURL)
-            }
-
-            Text(TimeFormatting.formatTimestamp(playback.currentTime))
-                .font(.caption.monospacedDigit())
-                .frame(width: 60, alignment: .trailing)
-
-            Slider(
-                value: Binding(
-                    get: { playback.currentTime },
-                    set: { playback.seek(to: $0, url: currentAudioURL, autoPlay: playback.isPlaying) }
-                ),
-                in: 0...max(1, playback.duration)
-            )
-
-            Text(TimeFormatting.formatTimestamp(playback.duration))
-                .font(.caption.monospacedDigit())
-                .frame(width: 60, alignment: .leading)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(.quaternary.opacity(0.25))
-    }
-
-    private var speakerStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                Text("話者:")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-
-                ForEach(meeting.activeSpeakers) { speaker in
-                    HStack(spacing: 4) {
-                        Circle()
-                            .fill(speakerColor(for: speaker.id))
-                            .frame(width: 8, height: 8)
-                        Text(speaker.displayName)
-                            .font(.caption.weight(.medium))
-
-                        if !speaker.isSelf && speaker.voiceprintEmbedding != nil {
-                            Image(systemName: "waveform.and.person.filled")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .help("声紋特徴量あり（リネームすると声紋メモリに保存されます）")
-                        }
-
-                        Button {
-                            renameDraft = speaker.displayName
-                            renamingSpeaker = speaker
-                        } label: {
-                            Image(systemName: "pencil")
-                                .font(.caption2)
-                        }
-                        .buttonStyle(.plain)
-                        .help("話者名をリネーム")
-
-                        let mergeTargets = meeting.activeSpeakers.filter { $0.id != speaker.id }
-                        if !speaker.isSelf && !mergeTargets.isEmpty {
-                            Menu {
-                                ForEach(mergeTargets) { target in
-                                    Button("「\(target.displayName)」に統合") {
-                                        appState.mergeSpeaker(sourceID: speaker.id, into: target.id, in: meeting.id)
-                                    }
-                                }
-                            } label: {
-                                Image(systemName: "arrow.triangle.merge")
-                                    .font(.caption2)
-                            }
-                            .menuStyle(.borderlessButton)
-                            .frame(width: 18)
-                            .help("ワンクリック話者マージ")
-                        }
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(speakerColor(for: speaker.id).opacity(0.12), in: Capsule())
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-        }
-    }
-
-    private var transcriptListView: some View {
-        Group {
-            if meeting.segments.isEmpty {
-                VStack(spacing: 12) {
-                    Text(meeting.status == .recording ? "録音中です。終了後に自動で文字起こし＆話者分離を実行します。" : "文字起こし結果がまだありません。")
-                        .foregroundStyle(.secondary)
-                    if meeting.status != .recording && appState.processingMeetingID == nil {
-                        Button("文字起こしを実行") {
-                            appState.runPipeline(for: meeting, startStage: .fromSTT)
-                        }
-                        .buttonStyle(.borderedProminent)
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 10) {
-                        ForEach(meeting.segments) { seg in
-                            HStack(alignment: .top, spacing: 12) {
-                                Button {
-                                    playback.selectedTrack = seg.track
-                                    playback.seek(to: seg.startTime, url: currentAudioURL, autoPlay: true)
-                                } label: {
-                                    Text(TimeFormatting.formatTimestamp(seg.startTime))
-                                        .font(.caption.monospacedDigit())
-                                        .foregroundStyle(.secondary)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 4))
-                                }
-                                .buttonStyle(.plain)
-                                .help("この発言の時刻から再生")
-
-                                VStack(alignment: .leading, spacing: 4) {
-                                    HStack(spacing: 6) {
-                                        Text(meeting.displayName(for: seg.speakerID))
-                                            .font(.caption.weight(.semibold))
-                                            .foregroundStyle(speakerColor(for: seg.speakerID))
-                                        Text(seg.track == .microphone ? "Mic" : "System")
-                                            .font(.caption2)
-                                            .foregroundStyle(.tertiary)
-                                    }
-                                    Text(seg.text)
-                                        .font(.body)
-                                        .textSelection(.enabled)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                                Spacer(minLength: 0)
-                            }
-                            .padding(10)
-                            .background(.background.secondary, in: RoundedRectangle(cornerRadius: 8))
-                        }
-                    }
-                    .padding(16)
-                }
-            }
-        }
-    }
-
-    private var summaryView: some View {
-        Group {
-            if let summary = meeting.summaryMarkdown, !summary.isEmpty {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack {
-                            Spacer()
-                            Button {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(summary, forType: .string)
-                                appState.statusBannerMessage = "議事録 Markdown をクリップボードにコピーしました。"
-                            } label: {
-                                Label("議事録をコピー", systemImage: "doc.on.doc")
-                            }
-                            .buttonStyle(.bordered)
-                        }
-                        Text(summary)
-                            .font(.body)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .padding(16)
-                }
-            } else {
-                VStack(spacing: 12) {
-                    Image(systemName: "doc.text.magnifyingglass")
-                        .font(.system(size: 36))
-                        .foregroundStyle(.secondary)
-                    Text("まだ議事録が生成されていません")
+    @ViewBuilder
+    private var transcriptContent: some View {
+        if !meeting.segments.isEmpty {
+            TranscriptView(meeting: meeting, playback: playback, matches: matches)
+        } else {
+            // The provisional transcript stays readable until the final one is ready.
+            let showsLiveTranscript = appState.liveTranscript.meetingID == meeting.id
+            VStack(spacing: 12) {
+                if showsLiveTranscript {
+                    LiveTranscriptView(model: appState.liveTranscript)
+                } else {
+                    Text("文字起こしはまだありません")
                         .font(.headline)
-                    Text("右上の「議事録作成」から Ollama / BYOK API で自動整形するか、「プロンプト付きコピー」で普段お使いの AI チャットへ貼り付けられます。")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: 440)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if appState.isQueued(meeting.id) {
+                    Text("別の会議の処理が終わりしだい、自動で開始します。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else if canRerun && hasAudio {
+                    Button("文字起こしを実行") {
+                        appState.runPipeline(for: meeting, startStage: .fromSTT)
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
             }
+            .padding(.bottom, 12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
-    private func commitRename() {
-        guard let speaker = renamingSpeaker else { return }
-        appState.renameSpeaker(speakerID: speaker.id, newName: renameDraft, in: meeting.id)
-        renamingSpeaker = nil
-    }
-
-    private func speakerColor(for id: String) -> Color {
-        if id == SpeakerProfile.selfID { return .blue }
-        let palette: [Color] = [.green, .purple, .orange, .pink, .teal, .indigo]
-        let hash = abs(id.hashValue)
-        return palette[hash % palette.count]
+    @ViewBuilder
+    private var summaryContent: some View {
+        if let summary = meeting.summaryMarkdown, !summary.isEmpty {
+            ScrollView {
+                MarkdownView(markdown: summary, highlight: appState.searchQuery) { [appState, meetingID = meeting.id] line in
+                    appState.toggleSummaryTask(atLine: line, in: meetingID)
+                }
+                .equatable()
+                .readingColumn()
+                .padding(.top, 8)
+                .padding(.bottom, 32)
+            }
+        } else {
+            VStack(spacing: 12) {
+                Image(systemName: "doc.text")
+                    .font(.system(size: 36))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                Text("議事録はまだありません")
+                    .font(.headline)
+                Text("選んだ AI が文字起こしをまとめます。共有ボタンの「プロンプト付きコピー」で、普段お使いの AI チャットに貼り付けることもできます。")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 400)
+                Button(action: onCreateSummary) {
+                    Label("議事録を作成", systemImage: "sparkles")
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!appState.canCreateSummary(for: meeting))
+            }
+            .padding(24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
     }
 }

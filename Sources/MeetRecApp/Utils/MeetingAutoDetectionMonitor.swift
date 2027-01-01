@@ -16,7 +16,7 @@ public final class MeetingAutoDetectionMonitor: NSObject, ObservableObject, UNUs
     private let cooldownSeconds: TimeInterval = 15 * 60
     private var notificationsAuthorized = false
 
-    private static let categoryID = "MEETREC_MEETING_DETECTED"
+    private nonisolated static let categoryID = "MEETREC_MEETING_DETECTED"
     private static let startActionID = "MEETREC_START_RECORDING"
 
     public override init() {
@@ -153,10 +153,24 @@ public final class MeetingAutoDetectionMonitor: NSObject, ObservableObject, UNUs
         UNUserNotificationCenter.current().add(request)
     }
 
+    /// Posts a plain informational notification (no recording action attached).
+    public func postNotice(title: String, body: String) {
+        guard notificationsAuthorized, Bundle.main.bundleURL.pathExtension == "app" else { return }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        UNUserNotificationCenter.current().add(
+            UNNotificationRequest(identifier: "meetrec.notice.\(UUID().uuidString)", content: content, trigger: nil)
+        )
+    }
+
     public nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
+        // Only the "meeting detected" notification starts a recording when clicked.
+        guard response.notification.request.content.categoryIdentifier == Self.categoryID else { return }
         let info = response.notification.request.content.userInfo
         let appName = info["appName"] as? String ?? "オンライン会議"
         let bundleID = info["bundleID"] as? String ?? ""

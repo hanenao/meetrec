@@ -42,9 +42,9 @@ public enum TranscriptionError: Error, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .binaryNotFound(let detail):
-            return "文字起こしランタイムが見つかりません: \(detail)"
+            return "文字起こしに使うプログラムが見つかりません。\(detail)"
         case .modelNotInstalled(let name):
-            return "モデル '\(name)' が未導入です。設定のモデル管理画面からダウンロードしてください。"
+            return "文字起こしのモデル（\(name)）がありません。設定の「モデル」からダウンロードしてください。"
         case .processFailed(let code, let stderr):
             let trimmed = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
             return "文字起こし処理が失敗しました (code: \(code))。\(trimmed.isEmpty ? "" : "\n\(trimmed)")"

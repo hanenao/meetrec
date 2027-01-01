@@ -12,14 +12,14 @@ public enum LLMClientError: Error, LocalizedError {
         case .invalidBaseURL(let raw):
             return "Base URL が不正です: \(raw)"
         case .missingAPIKey(let name):
-            return "プロファイル '\(name)' に API Key が設定されていません。"
+            return "「\(name)」の API キーが設定されていません。設定の「AI」で入力してください。"
         case .httpError(let code, let body):
             let snippet = String(body.prefix(400))
-            return "LLM API エラー (HTTP \(code)): \(snippet)"
+            return "AI のサービスのエラー (HTTP \(code)): \(snippet)"
         case .emptyResponse:
-            return "LLM から空のレスポンスが返されました。推論モデル利用時は「思考出力を無効化 (enable_thinking: false)」を有効にして再試行してください。"
+            return "AI から空の応答が返りました。Qwen3 などを使う場合は、設定の「AI」の「詳しい設定」で「考える過程を省く」をオンにしてください。"
         case .decodingError(let detail):
-            return "LLM レスポンスの解析に失敗しました: \(detail)"
+            return "AI の応答を読み取れませんでした: \(detail)"
         }
     }
 }
@@ -36,9 +36,14 @@ public struct OpenAICompatibleClient: Sendable {
     public static let anthropicAPIVersion = "2023-06-01"
 
     private let session: HTTPSessionProtocol
+    private let antClient: AntCLIClient
 
-    public init(session: HTTPSessionProtocol = URLSession.shared) {
+    public init(
+        session: HTTPSessionProtocol = URLSession.shared,
+        antClient: AntCLIClient = AntCLIClient()
+    ) {
         self.session = session
+        self.antClient = antClient
     }
 
     public func buildChatRequest(
@@ -56,7 +61,7 @@ public struct OpenAICompatibleClient: Sendable {
                 systemPrompt: systemPrompt,
                 userPrompt: userPrompt
             )
-        case .anthropic:
+        case .anthropic, .anthropicAntCLI:
             return try buildAnthropicRequest(
                 profile: profile,
                 apiKey: apiKey,
@@ -157,6 +162,14 @@ public struct OpenAICompatibleClient: Sendable {
         apiKey: String?
     ) async throws -> String {
         let userPrompt = PromptTemplates.renderUserPrompt(template: template, meeting: meeting)
+        if profile.providerType == .anthropicAntCLI {
+            return try await antClient.createMessage(
+                profile: profile,
+                systemPrompt: template.systemPrompt,
+                userPrompt: userPrompt
+            )
+        }
+
         let request = try buildChatRequest(
             profile: profile,
             apiKey: apiKey,
@@ -183,6 +196,15 @@ public struct OpenAICompatibleClient: Sendable {
     }
 
     public func testConnection(profile: LLMProfile, apiKey: String?) async throws -> String {
+        if profile.providerType == .anthropicAntCLI {
+            return try await antClient.createMessage(
+                profile: profile,
+                systemPrompt: "You are a connectivity check helper.",
+                userPrompt: "Reply with OK only.",
+                maxTokensOverride: 64
+            )
+        }
+
         let request = try buildChatRequest(
             profile: profile,
             apiKey: apiKey,
@@ -270,7 +292,7 @@ public struct OpenAICompatibleClient: Sendable {
             }
             return text
 
-        case .anthropic:
+        case .anthropic, .anthropicAntCLI:
             let decoded: AnthropicMessagesResponse
             do {
                 decoded = try JSONDecoder().decode(AnthropicMessagesResponse.self, from: data)

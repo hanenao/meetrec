@@ -9,10 +9,15 @@ struct MenuBarView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Label("MeetRec", systemImage: "waveform.circle.fill")
-                    .font(.headline)
+                HStack(spacing: 6) {
+                    Image(nsImage: MenuBarIconRenderer.makeIcon(badge: appState.isRecording ? .recording : .none))
+                    Text("MeetRec")
+                        .font(.headline)
+                }
                 Spacer()
                 Text("⌘⇧R")
+                    .accessibilityLabel("ショートカット: コマンド、シフト、R")
+                    .help("どのアプリからでも録音を開始・停止できます")
                     .font(.caption.monospaced())
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
@@ -37,6 +42,7 @@ struct MenuBarView: View {
                                 .font(.caption2)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("お知らせを閉じる")
                     }
                     Button {
                         appState.startRecordingForDetectedMeeting(detected)
@@ -57,7 +63,7 @@ struct MenuBarView: View {
                         Circle()
                             .fill(.red)
                             .frame(width: 8, height: 8)
-                        Text("録音中（2トラック分離）")
+                        Text("録音中")
                             .font(.subheadline.weight(.semibold))
                         Spacer()
                         Text(TimeFormatting.formatTimestamp(appState.recordingElapsed))
@@ -65,34 +71,36 @@ struct MenuBarView: View {
                     }
 
                     WaveformRow(
-                        label: "マイク（自分）",
+                        label: "自分",
                         samples: appState.meterSnapshot.micWaveform,
-                        color: .blue
+                        color: AudioTrack.microphone.color
                     )
                     WaveformRow(
-                        label: "システム音声（相手）",
+                        label: "相手",
                         samples: appState.meterSnapshot.systemWaveform,
-                        color: .green
+                        color: AudioTrack.system.color
                     )
 
-                    Button(role: .destructive) {
+                    if !appState.recordingIssues.isEmpty {
+                        RecordingIssuesView(issues: appState.recordingIssues)
+                    }
+
+                    LiveTranscriptPreview(model: appState.liveTranscript)
+
+                    Button {
                         appState.stopRecordingAndProcess()
                     } label: {
-                        Label("録音を停止して文字起こし", systemImage: "stop.circle.fill")
-                            .frame(maxWidth: .infinity)
+                        Label("録音を停止して文字起こし", systemImage: "stop.fill")
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.red)
+                    .buttonStyle(RecordButtonStyle())
                 }
             } else {
                 Button {
                     Task { await appState.startRecording() }
                 } label: {
                     Label("録音を開始", systemImage: "record.circle")
-                        .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
+                .buttonStyle(RecordButtonStyle())
             }
 
             if let progress = appState.pipelineProgress {
@@ -109,6 +117,11 @@ struct MenuBarView: View {
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
+                    if !appState.pendingJobs.isEmpty {
+                        Text("ほか \(appState.pendingJobs.count) 件が処理待ち")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 .padding(8)
                 .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
@@ -126,20 +139,14 @@ struct MenuBarView: View {
                             appState.selectedMeetingID = meeting.id
                             openMainWindow()
                         } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(meeting.title)
-                                        .font(.caption.weight(.medium))
-                                        .lineLimit(1)
-                                    Text(meeting.status.displayLabel)
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                Text(TimeFormatting.formatDuration(meeting.durationSeconds))
-                                    .font(.caption2.monospacedDigit())
-                                    .foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(meeting.title)
+                                    .font(.caption.weight(.medium))
+                                    .lineLimit(1)
+                                MeetingStatusLine(meeting: meeting, namesYesterday: true)
+                                    .font(.caption2)
                             }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.vertical, 3)
                             .contentShape(Rectangle())
                         }
@@ -176,6 +183,41 @@ struct MenuBarView: View {
     }
 }
 
+struct RecordingIssuesView: View {
+    @EnvironmentObject private var appState: AppState
+    let issues: [RecordingIssue]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(issues, id: \.self) { issue in
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    Text(issue.message)
+                        .font(.caption)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Button("設定を開く") { openSettings(for: issue) }
+                        .controlSize(.small)
+                }
+            }
+        }
+        .padding(8)
+        .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func openSettings(for issue: RecordingIssue) {
+        switch issue {
+        case .trackFailedToStart(let track, _), .noSignal(let track), .stalled(let track):
+            if track == .microphone {
+                appState.permissions.openMicrophoneSettings()
+            } else {
+                appState.permissions.openAudioCaptureSettings()
+            }
+        }
+    }
+}
+
 struct WaveformRow: View {
     let label: String
     let samples: [Float]
@@ -186,14 +228,7 @@ struct WaveformRow: View {
             Text(label)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
-            HStack(alignment: .center, spacing: 2) {
-                ForEach(Array(samples.enumerated()), id: \.offset) { _, level in
-                    Capsule()
-                        .fill(color.opacity(0.35 + Double(level) * 0.65))
-                        .frame(width: 8, height: max(3, CGFloat(level) * 22))
-                }
-            }
-            .frame(height: 24)
+            LevelBars(samples: samples.suffix(24), color: color, height: 24)
         }
     }
 }

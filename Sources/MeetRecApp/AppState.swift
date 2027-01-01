@@ -16,27 +16,42 @@ public final class AppState: ObservableObject {
     public let permissions: PermissionManager
     public let hotKeyManager: GlobalHotKeyManager
     public let meetingMonitor: MeetingAutoDetectionMonitor
+    public let liveTranscript = LiveTranscriptModel()
 
     @Published public var settings: AppSettings
-    @Published public var meetings: [Meeting] = []
+    @Published public var meetings: [Meeting] = [] {
+        didSet { updateSearchResults() }
+    }
     @Published public var selectedMeetingID: UUID?
-    @Published public var searchText: String = ""
+    @Published public var searchText: String = "" {
+        didSet { updateSearchResults() }
+    }
+    @Published public private(set) var searchResults: [UUID: MeetingSearchResult] = [:]
 
     // Recording live state
     @Published public private(set) var isRecording: Bool = false
     @Published public private(set) var activeRecordingMeeting: Meeting?
     @Published public private(set) var recordingElapsed: TimeInterval = 0
     @Published public private(set) var meterSnapshot: AudioMeterSnapshot = .silent
+    /// Problems with the recording in progress, shown immediately instead of after the meeting.
+    @Published public private(set) var recordingIssues: [RecordingIssue] = []
+    private var notifiedIssues: Set<RecordingIssue> = []
 
     // Pipeline live state
     @Published public private(set) var processingMeetingID: UUID?
     @Published public private(set) var pipelineProgress: PipelineProgress?
+    /// Jobs waiting for the running one; models are never loaded for two meetings at once.
+    @Published public private(set) var pendingJobs: [PipelineJob] = []
+
+    public struct PipelineJob: Equatable, Sendable {
+        public let meetingID: UUID
+        public let startStage: PipelineStartStage
+    }
 
     // Model & Voiceprint states
     @Published public private(set) var modelStates: [String: ModelInstallState] = [:]
     @Published public private(set) var totalModelBytes: Int64 = 0
     @Published public private(set) var isBatchDownloadingModels: Bool = false
-    @Published public private(set) var batchDownloadStatusText: String?
     @Published public private(set) var batchDownloadFraction: Double = 0
     @Published public private(set) var voiceprints: [VoiceprintRecord] = []
 
@@ -47,6 +62,7 @@ public final class AppState: ObservableObject {
     @Published public var statusBannerMessage: String?
     @Published public var errorMessage: String?
     @Published public var showOnboarding: Bool = false
+    @Published var settingsTab: SettingsTab = .general
 
     private var meterTimer: Timer?
     private var monitorCancellable: AnyCancellable?
@@ -73,7 +89,19 @@ public final class AppState: ObservableObject {
         let loadedSettings = store.loadSettings()
         self.settings = loadedSettings
         self.showOnboarding = !loadedSettings.hasCompletedOnboarding
-        self.meetings = store.loadAllMeetings()
+        // Recover any meetings left in `.recording` or active processing state after an unexpected quit.
+        var recoveredMeetings = store.loadAllMeetings()
+        for idx in recoveredMeetings.indices {
+            if recoveredMeetings[idx].status == .recording || recoveredMeetings[idx].status.isProcessing {
+                recoveredMeetings[idx].status = .recorded
+                let micExists = FileManager.default.fileExists(atPath: store.micAudioURL(for: recoveredMeetings[idx]).path)
+                let sysExists = FileManager.default.fileExists(atPath: store.systemAudioURL(for: recoveredMeetings[idx]).path)
+                recoveredMeetings[idx].hasMicAudio = micExists
+                recoveredMeetings[idx].hasSystemAudio = sysExists
+                try? store.save(recoveredMeetings[idx])
+            }
+        }
+        self.meetings = recoveredMeetings
         self.selectedMeetingID = meetings.first?.id
         self.voiceprints = voiceprintStore.loadAll()
 
@@ -86,14 +114,23 @@ public final class AppState: ObservableObject {
     }
 
     public var filteredMeetings: [Meeting] {
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return meetings }
-        let lowered = query.lowercased()
-        return meetings.filter { meeting in
-            if meeting.title.lowercased().contains(lowered) { return true }
-            if let summary = meeting.summaryMarkdown, summary.lowercased().contains(lowered) { return true }
-            return meeting.segments.contains { $0.text.lowercased().contains(lowered) }
+        searchQuery == nil ? meetings : meetings.filter { searchResults[$0.id] != nil }
+    }
+
+    /// The term being searched for, or `nil` while the search field is empty.
+    public var searchQuery: String? { TextSearch.query(from: searchText) }
+
+    /// Kept up to date rather than computed by the views, which redraw many times a second during a recording.
+    private func updateSearchResults() {
+        guard let query = searchQuery else {
+            if !searchResults.isEmpty { searchResults = [:] }
+            return
         }
+        var results: [UUID: MeetingSearchResult] = [:]
+        for meeting in meetings {
+            results[meeting.id] = MeetingSearchResult(meeting: meeting, query: query)
+        }
+        searchResults = results
     }
 
     public var selectedMeeting: Meeting? {
@@ -130,9 +167,38 @@ public final class AppState: ObservableObject {
             } else {
                 try secretStore.saveSecret(trimmed, account: profile.keychainAccount)
             }
+            // The key itself is not part of the settings, but views show whether there is one.
+            objectWillChange.send()
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    // MARK: - Setup
+
+    /// What still keeps minutes from being written, as far as it can be told without contacting the service.
+    enum SummarySetup {
+        case notChosen
+        case missingAPIKey(LLMProfile)
+        case missingAntCommand(LLMProfile)
+        case ready(LLMProfile)
+    }
+
+    var summarySetup: SummarySetup {
+        guard let profile = settings.activeLLMProfile else { return .notChosen }
+        if profile.providerType == .anthropicAntCLI {
+            let isFound = AntBinaryLocator.resolveBinaryURL(overridePath: profile.antBinaryPathOverride) != nil
+            return isFound ? .ready(profile) : .missingAntCommand(profile)
+        }
+        if profile.requiresAPIKey && !secretStore.hasSecret(account: profile.keychainAccount) {
+            return .missingAPIKey(profile)
+        }
+        return .ready(profile)
+    }
+
+    /// macOS offers no way to ask for this permission's state, so go by what earlier recordings contain.
+    var hasHeardSystemAudio: Bool {
+        meetings.contains { $0.segments.contains { $0.track == .system } }
     }
 
     // MARK: - Recording & Auto-Detection
@@ -164,6 +230,17 @@ public final class AppState: ObservableObject {
                 selfDisplayName: settings.selfDisplayName
             )
             let dir = store.directoryURL(for: meeting)
+            // Started first so the live transcript covers the recording from its first sample.
+            if settings.enableLiveTranscription {
+                liveTranscript.start(
+                    meetingID: meeting.id,
+                    settings: settings,
+                    modelManager: modelManager,
+                    recorder: recorder
+                )
+            } else {
+                liveTranscript.reset()
+            }
             try recorder.startRecording(in: dir)
 
             activeRecordingMeeting = meeting
@@ -172,8 +249,12 @@ public final class AppState: ObservableObject {
             isRecording = true
             detectedMeetingApp = nil
             recordingElapsed = 0
+            notifiedIssues = []
             startMeterTimer()
+            refreshRecordingIssues()
         } catch {
+            liveTranscript.reset()
+            recorder.setSampleTap(nil)
             errorMessage = "録音の開始に失敗しました: \(error.localizedDescription)"
         }
     }
@@ -191,8 +272,10 @@ public final class AppState: ObservableObject {
     }
 
     public func stopRecordingAndProcess() {
-        guard isRecording, var meeting = activeRecordingMeeting else { return }
+        guard isRecording, let recorded = activeRecordingMeeting else { return }
         stopMeterTimer()
+        // Free the live models before the post-recording pipeline loads its own.
+        defer { liveTranscript.stop() }
 
         do {
             let result = try recorder.stopRecording()
@@ -200,13 +283,15 @@ public final class AppState: ObservableObject {
             activeRecordingMeeting = nil
             recordingElapsed = 0
             meterSnapshot = .silent
+            recordingIssues = []
 
-            meeting.durationSeconds = result.durationSeconds
-            meeting.hasMicAudio = result.hasMicAudio
-            meeting.hasSystemAudio = result.hasSystemAudio
-            meeting.status = .recorded
-            meeting.updatedAt = Date()
-            try store.save(meeting)
+            // Applied to the stored version so a title typed during the recording is kept.
+            let meeting = try store.update(recorded) {
+                $0.durationSeconds = result.durationSeconds
+                $0.hasMicAudio = result.hasMicAudio
+                $0.hasSystemAudio = result.hasSystemAudio
+                $0.status = .recorded
+            }
             upsertMeeting(meeting)
 
             if !result.warnings.isEmpty {
@@ -217,24 +302,69 @@ public final class AppState: ObservableObject {
         } catch {
             isRecording = false
             activeRecordingMeeting = nil
+            recordingIssues = []
             errorMessage = "録音の停止に失敗しました: \(error.localizedDescription)"
         }
     }
 
     // MARK: - Pipeline
 
-    public func runPipeline(
-        for meeting: Meeting,
-        startStage: PipelineStartStage,
-        templateOverride: PromptTemplate? = nil
-    ) {
+    public func runPipeline(for meeting: Meeting, startStage: PipelineStartStage) {
+        let job = PipelineJob(meetingID: meeting.id, startStage: startStage)
         guard processingMeetingID == nil else {
-            statusBannerMessage = "別の会議を処理中です。完了後にお試しください。"
+            if !pendingJobs.contains(job) {
+                pendingJobs.append(job)
+            }
+            statusBannerMessage = "別の会議を処理中です。「\(meeting.title)」は完了後に自動で処理します。"
             return
         }
+        start(job)
+    }
 
+    public func isQueued(_ meetingID: UUID) -> Bool {
+        pendingJobs.contains { $0.meetingID == meetingID }
+    }
+
+    /// False while this meeting is being recorded, processed or already waiting in the queue.
+    public func canRunPipeline(for meeting: Meeting) -> Bool {
+        meeting.status != .recording && processingMeetingID != meeting.id && !isQueued(meeting.id)
+    }
+
+    public func canCreateSummary(for meeting: Meeting) -> Bool {
+        !meeting.segments.isEmpty && canRunPipeline(for: meeting)
+    }
+
+    /// Returns false, with an explanation shown, if no LLM is set up yet.
+    public func createSummary(for meeting: Meeting) -> Bool {
+        guard settings.activeLLMProfile != nil else {
+            errorMessage = "議事録を作る AI が選ばれていません。設定の「AI」で選ぶか、共有ボタンの「プロンプト付きコピー」をご利用ください。"
+            return false
+        }
+        runPipeline(for: meeting, startStage: .summarizeOnly)
+        return true
+    }
+
+    /// The template chosen for this meeting, or the default one.
+    public func template(for meeting: Meeting) -> PromptTemplate {
+        settings.templates.first { $0.id == meeting.templateID } ?? settings.activeTemplate
+    }
+
+    public func setTemplate(_ templateID: UUID, for meetingID: UUID) {
+        edit(meetingID) { $0.templateID = templateID }
+    }
+
+    private func startNextPendingJob() {
+        while processingMeetingID == nil, !pendingJobs.isEmpty {
+            start(pendingJobs.removeFirst())
+        }
+    }
+
+    private func start(_ job: PipelineJob) {
+        // Resolve at start time: the meeting may have been edited or deleted while it was waiting.
+        guard let meeting = meetings.first(where: { $0.id == job.meetingID }) else { return }
         processingMeetingID = meeting.id
         let currentSettings = settings
+        let template = template(for: meeting)
         let pipeline = self.pipeline
 
         Task { [weak self] in
@@ -243,39 +373,54 @@ public final class AppState: ObservableObject {
                 let updated = try await pipeline.process(
                     meeting: meeting,
                     settings: currentSettings,
-                    startStage: startStage,
-                    templateOverride: templateOverride
+                    startStage: job.startStage,
+                    templateOverride: template,
+                    onWarning: { [weak self] warning in
+                        Task { @MainActor in self?.errorMessage = warning }
+                    }
                 ) { [weak self] updatedMeeting, progress in
                     Task { @MainActor in
-                        self?.upsertMeeting(updatedMeeting)
-                        self?.pipelineProgress = progress
+                        guard let self, self.processingMeetingID == updatedMeeting.id else { return }
+                        self.refreshFromStore(updatedMeeting)
+                        self.pipelineProgress = progress
                     }
                 }
-                self.upsertMeeting(updated)
+                self.refreshFromStore(updated)
                 self.statusBannerMessage = "「\(updated.title)」の処理が完了しました。"
+            } catch MeetingStoreError.meetingNotFound {
+                // Deleted by the user while processing: nothing left to report.
             } catch {
-                self.errorMessage = error.localizedDescription
+                self.refreshFromStore(meeting)
+                self.errorMessage = "「\(meeting.title)」: \(error.localizedDescription)"
             }
             self.processingMeetingID = nil
             self.pipelineProgress = nil
+            self.startNextPendingJob()
         }
     }
 
     // MARK: - Meeting Editing, Voiceprints & Export
 
     public func updateTitle(_ newTitle: String, for meetingID: UUID) {
-        guard var meeting = meetings.first(where: { $0.id == meetingID }) else { return }
         let trimmed = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed != meeting.title else { return }
-        meeting.title = trimmed
-        meeting.updatedAt = Date()
-        persistAndUpdate(meeting)
+        guard !trimmed.isEmpty, trimmed != meetings.first(where: { $0.id == meetingID })?.title else { return }
+        edit(meetingID) { $0.title = trimmed }
+    }
+
+    /// Checks or unchecks a TODO of the minutes, given the line it is on.
+    public func toggleSummaryTask(atLine line: Int, in meetingID: UUID) {
+        edit(meetingID) { meeting in
+            if let summary = meeting.summaryMarkdown,
+               let updated = MarkdownDocument.togglingTask(atLine: line, in: summary) {
+                meeting.summaryMarkdown = updated
+            }
+        }
     }
 
     public func renameSpeaker(speakerID: String, newName: String, in meetingID: UUID) {
-        guard var meeting = meetings.first(where: { $0.id == meetingID }) else { return }
-        TranscriptAligner.renameSpeaker(speakerID: speakerID, newName: newName, meeting: &meeting)
-        persistAndUpdate(meeting)
+        guard let meeting = edit(meetingID, {
+            TranscriptAligner.renameSpeaker(speakerID: speakerID, newName: newName, meeting: &$0)
+        }) else { return }
 
         // Phase 2: Learn voiceprint embedding into local VoiceprintStore when renaming a remote speaker
         if settings.enableVoiceprintMemory,
@@ -286,23 +431,47 @@ public final class AppState: ObservableObject {
             do {
                 _ = try voiceprintStore.upsert(displayName: profile.displayName, embedding: embedding)
                 refreshVoiceprints()
-                statusBannerMessage = "「\(profile.displayName)」の声紋をローカル保存しました（次回会議で自動ラベル付けされます）。"
+                statusBannerMessage = "「\(profile.displayName)」の声を覚えました。次の会議から自動で名前が付きます。"
             } catch {
-                errorMessage = "声紋の保存に失敗しました: \(error.localizedDescription)"
+                errorMessage = "声を保存できませんでした: \(error.localizedDescription)"
             }
         }
     }
 
     public func mergeSpeaker(sourceID: String, into targetID: String, in meetingID: UUID) {
-        guard var meeting = meetings.first(where: { $0.id == meetingID }) else { return }
-        TranscriptAligner.mergeSpeaker(sourceID: sourceID, into: targetID, meeting: &meeting)
-        persistAndUpdate(meeting)
+        guard edit(meetingID, {
+            TranscriptAligner.mergeSpeaker(sourceID: sourceID, into: targetID, meeting: &$0)
+        }) != nil else { return }
         statusBannerMessage = "話者を統合しました。"
     }
 
+    public func assignSpeaker(segmentID: UUID, to speakerID: String, in meetingID: UUID) {
+        edit(meetingID) { TranscriptAligner.assignSpeaker(segmentID: segmentID, to: speakerID, meeting: &$0) }
+    }
+
+    /// Creates a speaker, gives them the utterance, and returns the new speaker for naming.
+    public func assignNewSpeaker(segmentID: UUID, in meetingID: UUID) -> SpeakerProfile? {
+        var added: SpeakerProfile?
+        let updated = edit(meetingID) {
+            let profile = TranscriptAligner.addSpeaker(to: &$0)
+            TranscriptAligner.assignSpeaker(segmentID: segmentID, to: profile.id, meeting: &$0)
+            added = profile
+        }
+        return updated == nil ? nil : added
+    }
+
+    public func splitSegment(segmentID: UUID, original: [TranscriptSegment], in meetingID: UUID) {
+        edit(meetingID) { TranscriptAligner.splitSegment(segmentID: segmentID, original: original, meeting: &$0) }
+    }
+
     public func deleteMeeting(_ meeting: Meeting) {
+        guard activeRecordingMeeting?.id != meeting.id else {
+            errorMessage = "録音中の会議は削除できません。録音を停止してから削除してください。"
+            return
+        }
         do {
-            try store.delete(meeting)
+            try store.moveToTrash(meeting)
+            pendingJobs.removeAll { $0.meetingID == meeting.id }
             meetings.removeAll { $0.id == meeting.id }
             if selectedMeetingID == meeting.id {
                 selectedMeetingID = meetings.first?.id
@@ -312,9 +481,15 @@ public final class AppState: ObservableObject {
         }
     }
 
-    public func copyPromptWithTranscript(for meeting: Meeting, template: PromptTemplate? = nil) {
-        let activeTemplate = template ?? settings.activeTemplate
-        let text = PromptTemplates.renderCopyablePromptBundle(template: activeTemplate, meeting: meeting)
+    public func copySummary(of meeting: Meeting) {
+        guard let summary = meeting.summaryMarkdown else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(summary, forType: .string)
+        statusBannerMessage = "議事録をクリップボードにコピーしました。"
+    }
+
+    public func copyPromptWithTranscript(for meeting: Meeting) {
+        let text = PromptTemplates.renderCopyablePromptBundle(template: template(for: meeting), meeting: meeting)
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
         statusBannerMessage = "文字起こし全文＋議事録プロンプトをクリップボードにコピーしました。"
@@ -374,7 +549,7 @@ public final class AppState: ObservableObject {
             try voiceprintStore.rename(id: id, newName: newName)
             refreshVoiceprints()
         } catch {
-            errorMessage = "声紋名の変更に失敗しました: \(error.localizedDescription)"
+            errorMessage = "名前を変更できませんでした: \(error.localizedDescription)"
         }
     }
 
@@ -383,7 +558,7 @@ public final class AppState: ObservableObject {
             try voiceprintStore.delete(id: id)
             refreshVoiceprints()
         } catch {
-            errorMessage = "声紋の削除に失敗しました: \(error.localizedDescription)"
+            errorMessage = "声を削除できませんでした: \(error.localizedDescription)"
         }
     }
 
@@ -391,9 +566,9 @@ public final class AppState: ObservableObject {
         do {
             try voiceprintStore.clearAll()
             refreshVoiceprints()
-            statusBannerMessage = "登録済みの声紋データをすべて削除しました。"
+            statusBannerMessage = "覚えた声をすべて削除しました。"
         } catch {
-            errorMessage = "声紋のクリアに失敗しました: \(error.localizedDescription)"
+            errorMessage = "声を削除できませんでした: \(error.localizedDescription)"
         }
     }
 
@@ -437,53 +612,54 @@ public final class AppState: ObservableObject {
         }
     }
 
-    public func downloadRecommendedModels() {
+    /// Models the current settings need but that are not installed yet.
+    public var missingRequiredAssets: [ModelAsset] {
+        ModelCatalog.requiredAssets(for: settings).filter { !isInstalled($0) }
+    }
+
+    public func downloadRequiredModels() {
         guard !isBatchDownloadingModels else { return }
-        let preset = SystemMemoryAdvisor.recommendedPreset()
-        let assets = ModelCatalog.recommendedAssets(for: preset)
+        let assets = missingRequiredAssets.filter {
+            if case .downloading = modelStates[$0.id] { return false }
+            return true
+        }
+        guard !assets.isEmpty else { return }
         let overridePath = settings.speechBinaryPathOverride
         let manager = modelManager
+        // Weighted by size: the largest model takes nearly all of the time.
+        let totalBytes = Double(assets.map(\.estimatedBytes).reduce(0, +))
 
         isBatchDownloadingModels = true
         batchDownloadFraction = 0
-        batchDownloadStatusText = "推奨モデルセットを確認中..."
 
         Task { [weak self] in
             guard let self else { return }
             defer {
                 self.isBatchDownloadingModels = false
+                self.totalModelBytes = manager.totalInstalledBytes(binaryOverridePath: overridePath)
             }
 
-            let totalCount = max(1, assets.count)
-            for (index, asset) in assets.enumerated() {
-                if case .installed = manager.inspectState(for: asset, binaryOverridePath: overridePath) {
-                    self.batchDownloadFraction = Double(index + 1) / Double(totalCount)
-                    continue
-                }
-                self.batchDownloadStatusText = "推奨セットを導入中 (\(index + 1)/\(totalCount)): \(asset.name)"
-                self.modelStates[asset.id] = .downloading(progress: 0.02, message: "ダウンロード準備中...")
+            var finishedBytes = 0.0
+            for asset in assets {
+                self.modelStates[asset.id] = .downloading(progress: 0.02, message: "準備中...")
+                let start = finishedBytes / totalBytes
+                let share = Double(asset.estimatedBytes) / totalBytes
                 do {
                     try await manager.download(asset: asset, binaryOverridePath: overridePath) { [weak self] p, msg in
                         Task { @MainActor in
-                            guard let self else { return }
+                            guard let self, self.isBatchDownloadingModels else { return }
                             self.modelStates[asset.id] = .downloading(progress: p, message: msg)
-                            let overall = (Double(index) + p) / Double(totalCount)
-                            self.batchDownloadFraction = max(self.batchDownloadFraction, min(1.0, overall))
-                            self.batchDownloadStatusText = "推奨セットを導入中 (\(index + 1)/\(totalCount)): \(asset.name) — \(msg)"
+                            self.batchDownloadFraction = max(self.batchDownloadFraction, min(1, start + share * p))
                         }
                     }
                     self.modelStates[asset.id] = manager.inspectState(for: asset, binaryOverridePath: overridePath)
-                    self.batchDownloadFraction = Double(index + 1) / Double(totalCount)
+                    finishedBytes += Double(asset.estimatedBytes)
+                    self.batchDownloadFraction = finishedBytes / totalBytes
                 } catch {
                     self.modelStates[asset.id] = .failed(error.localizedDescription)
-                    self.batchDownloadStatusText = nil
                     self.errorMessage = error.localizedDescription
                     break
                 }
-            }
-            self.totalModelBytes = manager.totalInstalledBytes(binaryOverridePath: overridePath)
-            if self.batchDownloadFraction >= 0.99 {
-                self.batchDownloadStatusText = "推奨モデルセットの導入が完了しました。"
             }
         }
     }
@@ -493,6 +669,10 @@ public final class AppState: ObservableObject {
             statusBannerMessage = "会議の処理中はモデルを削除できません。"
             return
         }
+        guard !liveTranscript.isRunning else {
+            statusBannerMessage = "録音中の速報で使用しているため、モデルを削除できません。"
+            return
+        }
         do {
             try modelManager.delete(asset: asset, binaryOverridePath: settings.speechBinaryPathOverride)
             refreshModelStates()
@@ -500,6 +680,11 @@ public final class AppState: ObservableObject {
         } catch {
             errorMessage = "モデルの削除に失敗しました: \(error.localizedDescription)"
         }
+    }
+
+    private func isInstalled(_ asset: ModelAsset) -> Bool {
+        if case .installed = modelStates[asset.id] { return true }
+        return false
     }
 
     public func revealModelsFolderInFinder() {
@@ -545,7 +730,18 @@ public final class AppState: ObservableObject {
                 guard let self, self.isRecording else { return }
                 self.recordingElapsed = self.recorder.elapsedSeconds
                 self.meterSnapshot = self.recorder.meter.snapshot()
+                self.refreshRecordingIssues()
             }
+        }
+    }
+
+    private func refreshRecordingIssues() {
+        let issues = recorder.currentIssues
+        guard issues != recordingIssues else { return }
+        recordingIssues = issues
+        // The popover is usually closed during a meeting, so also notify (once per issue and recording).
+        for issue in issues where notifiedIssues.insert(issue).inserted {
+            meetingMonitor.postNotice(title: "録音に問題があります", body: issue.message)
         }
     }
 
@@ -562,12 +758,22 @@ public final class AppState: ObservableObject {
         }
     }
 
-    private func persistAndUpdate(_ meeting: Meeting) {
+    /// Mirrors the stored version, which already combines pipeline results and user edits. Ignores deleted meetings.
+    private func refreshFromStore(_ meeting: Meeting) {
+        guard meetings.contains(where: { $0.id == meeting.id }), let latest = store.reload(meeting) else { return }
+        upsertMeeting(latest)
+    }
+
+    @discardableResult
+    private func edit(_ meetingID: UUID, _ mutate: (inout Meeting) -> Void) -> Meeting? {
+        guard let meeting = meetings.first(where: { $0.id == meetingID }) else { return nil }
         do {
-            try store.save(meeting)
-            upsertMeeting(meeting)
+            let updated = try store.update(meeting, mutate)
+            upsertMeeting(updated)
+            return updated
         } catch {
             errorMessage = "会議の保存に失敗しました: \(error.localizedDescription)"
+            return nil
         }
     }
 }

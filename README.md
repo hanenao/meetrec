@@ -1,55 +1,100 @@
-# MeetRec
+<p align="center">
+  <img src="Resources/AppIcon.png" width="128" alt="MeetRec のアイコン">
+</p>
 
-Zoom / Google Meet / Teams 等のオンライン会議において、**会議ボットなし・仮想オーディオドライバ（BlackHole 等）なし**で、ローカル完結の文字起こし・話者分離・議事録作成を行う macOS ネイティブアプリ（Swift / SwiftUI）です。
+<h1 align="center">MeetRec</h1>
 
-## 主な特徴
+<p align="center">
+  オンライン会議を録音し、文字起こし・話者の判別・議事録の作成までを行う macOS アプリ
+</p>
 
-- **2トラック分離録音（Core Audio Process Tap）**: Track 1 = マイク（100% 自分）、Track 2 = システム音声（相手）を 16kHz mono WAV で同時録音
-- **会議開始の自動検知**: Zoom / Teams / Slack ハドル / ブラウザ（Google Meet 等）の音声通話を検知して録音開始を提案
-- **マルチエンジン・ローカル STT**:
-  - 日本語デフォルト: `Haas-ja-v1.5`（`speech.cpp` + Silero VAD、逐語/意図表記切替）
-  - 英語・欧州 25 言語超高速: `Parakeet TDT v3`（`FluidAudio` / CoreML ANE・省メモリディスクバック処理）
-  - 多言語汎用: `Whisper large-v3-turbo`（`WhisperKit` / CoreML）
-- **カスタム語彙辞書**: プロジェクト名・専門用語の単語ブースト（`Haas` の読み指定対応）＋全エンジン共通の誤認識エイリアス補正
-- **省計算ローカル話者分離＋声紋メモリ**: システム音声側のみに `FluidAudio`（`pyannote` + `WeSpeaker` / CoreML）を適用。話者リネーム・ワンクリック話者マージに加え、リネームした話者の声紋 Embedding をローカル学習して次回以降の会議で自動ラベル付け
-- **MacBook Air フレンドリー**: 会議中は低負荷録音のみ。終了後に `STT → メモリ解放 → 話者分離 → メモリ解放 → LLM` の逐次パイプラインで実行
-- **ハイブリッド議事録整形 & Obsidian 連携**: Anthropic Claude 公式 API（Messages API）＋ OpenAI 互換 API（OpenAI / Gemini / OpenRouter / Ollama / LM Studio、`enable_thinking: false` 対応）、カスタムテンプレート、API キー不要の「プロンプト付きワンクリックコピー」、Obsidian Vault への個別 `.md` 書き出し／デイリーノート自動追記
+Zoom / Google Meet / Microsoft Teams などの会議で使えます。会議にボットを参加させる必要も、BlackHole のような仮想オーディオドライバを入れる必要もありません。録音・文字起こし・話者の判別は、すべて Mac の中で処理します。
+
+| 議事録 | 文字起こし |
+| :---: | :---: |
+| ![議事録の画面](docs/images/summary.png) | ![文字起こしの画面](docs/images/transcript.png) |
+
+<sub>画面の会議と人名は架空のものです。</sub>
+
+## できること
+
+- **自分と相手を分けて録音**: マイクと Mac から出る音声を、別々のファイルに同時に録音します。Zoom などの通話を検知して、録音の開始を提案することもできます。
+- **Mac の中で文字起こし**: 会議の言語に合わせて 3 つのモデルから選べます。
+- **話者の判別**: 相手側の声を人ごとに分けます。名前の変更、話者の統合、発言ごとの変更ができます。名前を付けた人の声の特徴を Mac に保存し、次の会議から自動で名前を付けます。
+- **録音中の速報**（日本語のみ・既定はオフ）: 話したそばから文字起こしを表示します。正式な文字起こしは録音の終了後に作ります。
+- **議事録の作成**: Claude、OpenAI、Gemini、OpenRouter のほか、Ollama と LM Studio を使えば議事録も Mac の中だけで作れます。形式はテンプレートで変えられます。AI を設定しない場合は、プロンプト付きの全文をコピーして、ほかの AI に貼り付けられます。
+- **聞き返しと検索**: 再生に合わせて発言を強調します。会議名・議事録・発言を検索し、一致した発言に移動できます。
+- **用語の登録**: 社名や製品名など、間違いやすい表記を登録すると自動で直します。
+- **書き出し**: Markdown で保存できます。Obsidian の Vault への保存と、デイリーノートへの追記にも対応します。
+
+### 文字起こしのモデル
+
+モデルはアプリに含まれていません。初回の画面または設定からダウンロードします。
+
+| 会議の言語 | モデル | サイズの目安 |
+| :--- | :--- | ---: |
+| 日本語（既定） | Haas-ja-v1.5（[speech.cpp](https://github.com/nyosegawa/speech.cpp)） | 約 700MB |
+| 英語・欧州の言語 | Parakeet TDT v3（[FluidAudio](https://github.com/FluidInference/FluidAudio)） | 約 650MB |
+| 多言語 | Whisper large-v3-turbo（[WhisperKit](https://github.com/argmaxinc/WhisperKit)） | 約 1.6GB |
+
+話者の判別には、別に約 60MB のモデル（pyannote / WeSpeaker）を使います。
 
 ## 動作環境
 
 - macOS 14.2（Sonoma）以降
-- Apple Silicon（M1〜M4）
-- 推奨メモリ: 16GB 以上（8GB Mac でも軽量構成＋外部 LLM API で動作）
+- Apple Silicon 搭載の Mac
+- メモリ 16GB 以上を推奨（8GB では、録音中の速報をオフにして使うことを勧めます）
 
-## ビルド・実行（Makefile）
+## インストール
+
+配布用のアプリはまだありません。Xcode（Swift 6 以降）を入れた Mac でビルドします。
 
 ```bash
-# タスク一覧
-make help
-
-# 依存パッケージ解決
-make resolve
-
-# デバッグビルド
-make build
-
-# .app バンドルを生成して起動（権限設定が有効になります）
+git clone https://github.com/hanenao/meetrec.git
+cd meetrec
 make run
-
-# フォアグラウンド起動（標準出力ログ確認用）
-make run-fg
-
-# ユニットテスト実行
-make test
-
-# リリース用 .dmg 作成
-make dmg
-
-# （任意）CLI から speech.cpp ランタイムを事前導入
-make install-speech
 ```
 
-## ドキュメント
+`build/MeetRec.app` が作られ、起動します。
+
+## 使い方
+
+1. 初回の画面で、マイクの許可とモデルのダウンロードを済ませます。議事録も作る場合は、使う AI を選びます（任意）。
+2. 「録音を開始」を押します。メニューバーや `⌘⇧R` からも操作できます。初めて録音するときに、システム音声の録音の許可を求められます。
+3. 会議が終わったら録音を停止します。文字起こしと話者の判別が順に進みます。議事録はボタンを押して作ります。録音のあとに自動で作る設定もあります（既定はオフ）。
+
+スピーカーで聞くと、相手の声がマイクにも入ります。イヤホンの利用を勧めます。録音する前に、参加者の同意を得てください。
+
+### キーボード操作
+
+| 操作 | キー |
+| :--- | :--- |
+| 録音の開始・停止 | `⌘⇧R` |
+| 検索 / 次の一致 / 前の一致 | `⌘F` / `⌘G` / `⇧⌘G` |
+| 議事録 / 文字起こし | `⌘1` / `⌘2` |
+| 詳細の表示 | `⌃⌘I` |
+| 再生・一時停止 | スペース / `⌥⌘P` |
+| 10 秒戻る / 進む | `⌥⌘←` / `⌥⌘→` |
+
+## データの扱い
+
+- 録音、文字起こし、議事録、声の特徴は `~/Library/Application Support/MeetRec/` に保存します。
+- 外部の AI を選ぶと、議事録を作るときに文字起こしの内容をそのサービスに送ります。音声は送りません。設定画面で、AI ごとに外部へ送るかどうかを確認できます。
+- API キーは macOS のキーチェーンに保存します。
+- 上記のほかに、モデルと speech.cpp のダウンロードで通信します。
+
+## 開発
+
+| コマンド | 内容 |
+| :--- | :--- |
+| `make build` | デバッグビルド |
+| `make test` | ユニットテスト |
+| `make run` | `.app` を作って起動 |
+| `make run-fg` | ログを表示しながら起動 |
+| `make dmg` | 配布用の `.dmg` を作成 |
+| `make help` | すべてのコマンドを表示 |
+
+`Sources/MeetRecCore` に録音・文字起こし・保存などの処理、`Sources/MeetRecApp` に画面があります。
 
 - [要件定義書](docs/required.md)
 - [技術・機能仕様書](docs/spec.md)

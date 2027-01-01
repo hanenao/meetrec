@@ -20,8 +20,8 @@ public enum MeetingStatus: String, Codable, Sendable {
         case .recording: return "録音中"
         case .recorded: return "処理待ち"
         case .transcribing: return "文字起こし中"
-        case .diarizing: return "話者分離中"
-        case .aligning: return "タイムスタンプ突合中"
+        case .diarizing: return "話者を判別中"
+        case .aligning: return "仕上げ中"
         case .summarizing: return "議事録作成中"
         case .completed: return "完了"
         case .failed: return "エラー"
@@ -100,6 +100,8 @@ public struct Meeting: Codable, Sendable, Identifiable, Equatable {
     public var durationSeconds: TimeInterval
     public var status: MeetingStatus
     public var lastError: String?
+    /// Pipeline stage that failed last, so a retry resumes there instead of redoing finished work.
+    public var failedStage: PipelineStartStage?
     public var sttEngineID: String
     public var directoryName: String
     public var hasMicAudio: Bool
@@ -117,6 +119,7 @@ public struct Meeting: Codable, Sendable, Identifiable, Equatable {
         durationSeconds: TimeInterval = 0,
         status: MeetingStatus = .recorded,
         lastError: String? = nil,
+        failedStage: PipelineStartStage? = nil,
         sttEngineID: String = STTEngineType.haasJaV15.rawValue,
         directoryName: String,
         hasMicAudio: Bool = true,
@@ -135,6 +138,7 @@ public struct Meeting: Codable, Sendable, Identifiable, Equatable {
         self.durationSeconds = durationSeconds
         self.status = status
         self.lastError = lastError
+        self.failedStage = failedStage
         self.sttEngineID = sttEngineID
         self.directoryName = directoryName
         self.hasMicAudio = hasMicAudio
@@ -159,8 +163,35 @@ public struct Meeting: Codable, Sendable, Identifiable, Equatable {
         return speakerID
     }
 
+    /// Stage a retry should resume from. Meetings that failed before `failedStage` existed fall back to
+    /// summarization when a transcript is already present, so speaker names are never discarded.
+    public var retryStage: PipelineStartStage {
+        failedStage ?? (segments.isEmpty ? .fromSTT : .summarizeOnly)
+    }
+
     public var activeSpeakers: [SpeakerProfile] {
         speakers.filter { $0.mergedIntoID == nil }
+    }
+
+    public var hasSummary: Bool { summaryMarkdown?.isEmpty == false }
+
+    public func hasAudio(for track: AudioTrack) -> Bool {
+        track == .microphone ? hasMicAudio : hasSystemAudio
+    }
+
+    /// Each speaker's part (0...1) of the total speaking time, by speaker ID.
+    public var speakingShares: [String: Double] {
+        let seconds = segments.reduce(into: [String: Double]()) { $0[$1.speakerID, default: 0] += $1.endTime - $1.startTime }
+        let total = seconds.values.reduce(0, +)
+        return total > 0 ? seconds.mapValues { $0 / total } : [:]
+    }
+
+    /// The utterance to highlight at a playback position: the latest one still being spoken, so that a short
+    /// interjection does not hide the longer utterance around it. During silence it is the one spoken last.
+    public func segmentID(at time: TimeInterval) -> UUID? {
+        let started = segments.filter { $0.startTime <= time }
+        let spoken = started.filter { time < $0.endTime }
+        return (spoken.max { $0.startTime < $1.startTime } ?? started.max { $0.endTime < $1.endTime })?.id
     }
 }
 
@@ -185,5 +216,20 @@ public enum TimeFormatting {
         } else {
             return "\(s)s"
         }
+    }
+
+    /// Compact position within a recording for the UI: `0:02`, `1:03:20`.
+    public static func shortTimestamp(_ seconds: TimeInterval) -> String {
+        let total = max(0, Int(seconds.rounded(.down)))
+        let (h, m, s) = (total / 3600, (total % 3600) / 60, total % 60)
+        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
+    }
+
+    /// Rounded-down length for the UI: `33秒`, `36分`, `1時間3分`.
+    public static func displayDuration(_ seconds: TimeInterval) -> String {
+        let total = max(0, Int(seconds.rounded(.down)))
+        let (h, m) = (total / 3600, (total % 3600) / 60)
+        if h > 0 { return m > 0 ? "\(h)時間\(m)分" : "\(h)時間" }
+        return m > 0 ? "\(m)分" : "\(total)秒"
     }
 }

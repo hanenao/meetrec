@@ -210,26 +210,41 @@ public final class SystemAudioTapCapture: @unchecked Sendable {
     }
 
     public func stop() {
-        lock.withLock {
-            teardownLocked()
+        let resources: (AudioDeviceIOProcID?, AudioObjectID, AudioObjectID) = lock.withLock {
+            let captured = (ioProcID, aggregateDeviceID, tapID)
+            self.ioProcID = nil
+            self.aggregateDeviceID = kAudioObjectUnknown
+            self.tapID = kAudioObjectUnknown
+            self.isRunning = false
+            return captured
         }
+        Self.teardown(ioProcID: resources.0, aggregateDeviceID: resources.1, tapID: resources.2)
     }
 
     private func teardownLocked() {
+        let captured = (ioProcID, aggregateDeviceID, tapID)
+        self.ioProcID = nil
+        self.aggregateDeviceID = kAudioObjectUnknown
+        self.tapID = kAudioObjectUnknown
+        self.isRunning = false
+        Self.teardown(ioProcID: captured.0, aggregateDeviceID: captured.1, tapID: captured.2)
+    }
+
+    private static func teardown(
+        ioProcID: AudioDeviceIOProcID?,
+        aggregateDeviceID: AudioObjectID,
+        tapID: AudioObjectID
+    ) {
         if let ioProcID, aggregateDeviceID != kAudioObjectUnknown {
             AudioDeviceStop(aggregateDeviceID, ioProcID)
             AudioDeviceDestroyIOProcID(aggregateDeviceID, ioProcID)
-            self.ioProcID = nil
         }
         if aggregateDeviceID != kAudioObjectUnknown {
             AudioHardwareDestroyAggregateDevice(aggregateDeviceID)
-            self.aggregateDeviceID = kAudioObjectUnknown
         }
         if tapID != kAudioObjectUnknown {
             AudioHardwareDestroyProcessTap(tapID)
-            self.tapID = kAudioObjectUnknown
         }
-        isRunning = false
     }
 
     private static func currentProcessAudioObjectID() -> AudioObjectID? {

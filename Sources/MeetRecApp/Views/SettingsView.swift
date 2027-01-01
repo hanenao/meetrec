@@ -1,302 +1,474 @@
 import MeetRecCore
 import SwiftUI
 
+enum SettingsTab {
+    case general, transcription, speakers, ai, templates, models
+}
+
 struct SettingsView: View {
     @EnvironmentObject private var appState: AppState
 
     var body: some View {
-        TabView {
+        TabView(selection: $appState.settingsTab) {
             GeneralSettingsTab()
                 .tabItem { Label("一般", systemImage: "gearshape") }
+                .tag(SettingsTab.general)
 
             TranscriptionSettingsTab()
-                .tabItem { Label("文字起こし・辞書", systemImage: "waveform") }
+                .tabItem { Label("文字起こし", systemImage: "waveform") }
+                .tag(SettingsTab.transcription)
 
-            VoiceprintsSettingsTab()
-                .tabItem { Label("声紋メモリ", systemImage: "person.wave.2") }
+            SpeakersSettingsTab()
+                .tabItem { Label("話者", systemImage: "person.wave.2") }
+                .tag(SettingsTab.speakers)
 
-            LLMSettingsTab()
-                .tabItem { Label("LLM 連携", systemImage: "sparkles") }
+            AISettingsTab()
+                .tabItem { Label("AI", systemImage: "sparkles") }
+                .tag(SettingsTab.ai)
 
             TemplatesSettingsTab()
                 .tabItem { Label("テンプレート", systemImage: "doc.plaintext") }
+                .tag(SettingsTab.templates)
 
             ModelsSettingsTab()
-                .tabItem { Label("モデル管理", systemImage: "internaldrive") }
+                .tabItem { Label("モデル", systemImage: "internaldrive") }
+                .tag(SettingsTab.models)
         }
         .padding(16)
     }
 }
 
-private struct GeneralSettingsTab: View {
-    @EnvironmentObject private var appState: AppState
+// MARK: - Building blocks
+
+/// Fields in a grouped form have no border of their own and look like plain text, so draw one.
+private struct SettingsField: View {
+    let title: String
+    var help: String?
+    var prompt = ""
+    @Binding var text: String
 
     var body: some View {
-        Form {
-            Section("ユーザー・録音") {
-                TextField("自分（マイク側）の表示名", text: $appState.settings.selfDisplayName)
-                Toggle("Zoom / Teams / Meet 等の会議開始を自動検知して通知する", isOn: $appState.settings.enableMeetingAutoDetection)
-                Toggle("録音終了後に自動で LLM 議事録整形を実行する", isOn: $appState.settings.autoSummarizeAfterRecording)
-                Toggle("文字起こし完了後に WAV 音声ファイルを自動削除して容量節約する", isOn: $appState.settings.deleteAudioAfterProcessing)
-            }
-
-            Section("Obsidian Vault / 自動エクスポート連携") {
-                HStack {
-                    TextField(
-                        "保存先フォルダ（例: ~/Documents/Obsidian/Meetings）",
-                        text: Binding(
-                            get: { appState.settings.autoExportDirectoryPath ?? "" },
-                            set: { appState.settings.autoExportDirectoryPath = $0.isEmpty ? nil : $0 }
-                        )
-                    )
-                    Button("フォルダ選択...") {
-                        let panel = NSOpenPanel()
-                        panel.canChooseFiles = false
-                        panel.canChooseDirectories = true
-                        panel.canCreateDirectories = true
-                        if panel.runModal() == .OK, let url = panel.url {
-                            appState.settings.autoExportDirectoryPath = url.path
-                            appState.saveSettings()
-                        }
-                    }
-                }
-
-                Picker("書き出しモード", selection: $appState.settings.autoExportMode) {
-                    ForEach(AutoExportMode.allCases) { mode in
-                        Text(mode.displayName).tag(mode)
-                    }
-                }
-
-                if appState.settings.autoExportMode == .dailyNoteAppend {
-                    TextField("デイリーノート形式（例: yyyy-MM-dd.md）", text: $appState.settings.dailyNoteFilenameFormat)
-                }
-
-                TextField(
-                    "Obsidian Vault 名（任意・直接開く用）",
-                    text: Binding(
-                        get: { appState.settings.obsidianVaultName ?? "" },
-                        set: { appState.settings.obsidianVaultName = $0.isEmpty ? nil : $0 }
-                    )
-                )
-            }
-
-            Section("セットアップ") {
-                Button("オンボーディングウィザードを再表示") {
-                    appState.showOnboarding = true
-                }
-            }
-        }
-        .formStyle(.grouped)
-        .onChange(of: appState.settings) { _, _ in
-            appState.saveSettings()
+        LabeledContent {
+            TextField(title, text: $text, prompt: Text(prompt))
+                .labelsHidden()
+                .textFieldStyle(.roundedBorder)
+                .multilineTextAlignment(.leading)
+                .frame(width: 280)
+        } label: {
+            SettingsLabel(title: title, help: help)
         }
     }
 }
 
-private struct TranscriptionSettingsTab: View {
+private struct SettingsLabel: View {
+    let title: String
+    var help: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+            if let help {
+                Text(help)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+private struct SettingsWarning: View {
+    let message: String
+
+    var body: some View {
+        // Only the symbol is colored: small orange text is hard to read on a light background.
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+                .accessibilityLabel("注意")
+            Text(message)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.callout)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct IconButton: View {
+    let title: String
+    let systemImage: String
+    var role: ButtonRole?
+    let action: () -> Void
+
+    var body: some View {
+        Button(role: role, action: action) {
+            Label(title, systemImage: systemImage)
+                .labelStyle(.iconOnly)
+                .frame(minWidth: 16, minHeight: 16)
+        }
+        .buttonStyle(.borderless)
+        .help(title)
+    }
+}
+
+private extension Binding where Value == String? {
+    /// An empty field means "not set".
+    var orEmpty: Binding<String> {
+        Binding<String>(
+            get: { wrappedValue ?? "" },
+            set: { wrappedValue = $0.isEmpty ? nil : $0 }
+        )
+    }
+}
+
+private extension Binding {
+    /// Unlike an index, stays valid in a field that is still on screen when the element is removed.
+    func element<Element: Identifiable & Sendable>(_ element: Element) -> Binding<Element> where Value == [Element] {
+        Binding<Element>(
+            get: { wrappedValue.first { $0.id == element.id } ?? element },
+            set: { newValue in
+                if let index = wrappedValue.firstIndex(where: { $0.id == element.id }) { wrappedValue[index] = newValue }
+            }
+        )
+    }
+}
+
+// MARK: - General
+
+private struct GeneralSettingsTab: View {
     @EnvironmentObject private var appState: AppState
-    @State private var newTerm: String = ""
-    @State private var newReading: String = ""
-    @State private var newAliases: String = ""
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         Form {
-            Section("文字起こしエンジン (STT)") {
-                Picker("使用エンジン", selection: $appState.settings.selectedSTTEngine) {
+            Section("録音") {
+                SettingsField(title: "自分の名前", help: "文字起こしで自分の発言に付きます。", text: $appState.settings.selfDisplayName)
+                Toggle(isOn: $appState.settings.enableMeetingAutoDetection) {
+                    SettingsLabel(title: "会議の開始を知らせる", help: "Zoom、Teams、Meet などの通話が始まると、録音するかどうかを尋ねます。")
+                }
+            }
+
+            Section("録音が終わったあと") {
+                Toggle(isOn: $appState.settings.autoSummarizeAfterRecording) {
+                    SettingsLabel(
+                        title: "自動で議事録を作る",
+                        help: appState.settings.activeLLMProfile.map { "\($0.name) を使います。" }
+                            ?? "先に「AI」で、議事録を作る AI を選んでください。"
+                    )
+                }
+                .disabled(appState.settings.activeLLMProfile == nil)
+                Toggle(isOn: $appState.settings.deleteAudioAfterProcessing) {
+                    SettingsLabel(title: "録音した音声を自動で削除する", help: "容量を節約できますが、聞き返しや文字起こしのやり直しはできなくなります。")
+                }
+            }
+
+            Section("ファイルへの自動保存（Obsidian など）") {
+                LabeledContent {
+                    HStack {
+                        TextField(
+                            "保存先のフォルダ",
+                            text: $appState.settings.autoExportDirectoryPath.orEmpty,
+                            prompt: Text("保存しない")
+                        )
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                        .multilineTextAlignment(.leading)
+                        Button("選ぶ...", action: chooseExportFolder)
+                    }
+                    .frame(width: 340)
+                } label: {
+                    SettingsLabel(title: "保存先のフォルダ", help: "空欄なら保存しません。")
+                }
+
+                if appState.settings.autoExportDirectoryPath != nil {
+                    Picker("保存のしかた", selection: $appState.settings.autoExportMode) {
+                        ForEach(AutoExportMode.allCases) { mode in
+                            Text(mode.displayName).tag(mode)
+                        }
+                    }
+                    if appState.settings.autoExportMode == .dailyNoteAppend {
+                        SettingsField(
+                            title: "ノートのファイル名",
+                            help: "yyyy、MM、dd が年、月、日に置き換わります。",
+                            prompt: "yyyy-MM-dd.md",
+                            text: $appState.settings.dailyNoteFilenameFormat
+                        )
+                    }
+                    SettingsField(
+                        title: "Obsidian の保管庫の名前",
+                        help: "共有ボタンの「Obsidian に保存して開く」で使います。",
+                        prompt: "任意",
+                        text: $appState.settings.obsidianVaultName.orEmpty
+                    )
+                }
+            }
+
+            Section {
+                LabeledContent {
+                    Button("確認する...") {
+                        openWindow(id: "main")
+                        appState.showOnboarding = true
+                    }
+                } label: {
+                    SettingsLabel(title: "録音の準備", help: "マイクの許可、モデル、AI がそろっているかを確認します。")
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .onChange(of: appState.settings) { appState.saveSettings() }
+    }
+
+    private func chooseExportFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        if panel.runModal() == .OK, let url = panel.url {
+            appState.settings.autoExportDirectoryPath = url.path
+        }
+    }
+}
+
+// MARK: - Transcription
+
+private struct TranscriptionSettingsTab: View {
+    @EnvironmentObject private var appState: AppState
+
+    var body: some View {
+        Form {
+            Section("文字起こし") {
+                Picker("会議の言語", selection: $appState.settings.selectedSTTEngine) {
                     ForEach(STTEngineType.allCases) { engine in
                         Text(engine.displayName).tag(engine)
                     }
                 }
-
                 if appState.settings.selectedSTTEngine == .haasJaV15 {
-                    Picker("Haas-ja-v1.5 出力スタイル", selection: $appState.settings.haasTranscriptMode) {
+                    Picker("文章の整え方", selection: $appState.settings.haasTranscriptMode) {
                         ForEach(HaasTranscriptMode.allCases) { mode in
                             Text(mode.displayName).tag(mode)
                         }
                     }
+                }
+                if !appState.missingRequiredAssets.isEmpty {
+                    ModelSetupRow()
+                }
+            }
 
-                    TextField(
-                        "speech バイナリパス（任意・空欄で自動検出）",
-                        text: Binding(
-                            get: { appState.settings.speechBinaryPathOverride ?? "" },
-                            set: { appState.settings.speechBinaryPathOverride = $0.isEmpty ? nil : $0 }
-                        )
+            Section("録音中の速報") {
+                Toggle(isOn: $appState.settings.enableLiveTranscription) {
+                    SettingsLabel(
+                        title: "録音しながら文字を表示する（日本語のみ）",
+                        help: "正式な文字起こしは、これまでどおり録音のあとに作ります。録音中はメモリを約 1.6 GB 使い、発熱と電池の消費が増えます。次の録音から有効です。"
                     )
                 }
-            }
-
-            Section("話者分離 (Diarization)") {
-                Toggle("システム音声の話者分離を有効にする（FluidAudio / CoreML）", isOn: $appState.settings.enableDiarization)
-                Text("マイク音声（Track 1）は話者分離をスキップして 100%「自分」として扱い、システム音声（Track 2）のみに Pyannote + WeSpeaker を適用します。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            Section("カスタム語彙辞書（単語ブースト＆表記統一）") {
-                HStack(spacing: 8) {
-                    TextField("登録語（例: MeetRec）", text: $newTerm)
-                    TextField("読み（例: ミートレック）", text: $newReading)
-                    TextField("誤認識エイリアス（カンマ区切り）", text: $newAliases)
-                    Button("追加") {
-                        addVocabularyEntry()
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(newTerm.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                if appState.settings.enableLiveTranscription && SystemMemoryAdvisor.physicalMemoryGB <= 8 {
+                    SettingsWarning(message: "メモリが 8 GB の Mac では、会議アプリの動きが重くなるおそれがあります。")
                 }
+            }
 
-                if appState.settings.vocabularyEntries.isEmpty {
-                    Text("プロジェクト名や専門用語を登録すると、Haas-ja-v1.5 の認識ブーストと全エンジン共通の誤認識補正が有効になります。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach($appState.settings.vocabularyEntries) { $entry in
-                        HStack(spacing: 8) {
-                            TextField("登録語", text: $entry.term)
-                                .frame(minWidth: 110)
-                            TextField("読み", text: $entry.reading)
-                                .frame(minWidth: 110)
-                            TextField(
-                                "誤認識エイリアス",
-                                text: Binding(
-                                    get: { entry.aliases.joined(separator: ", ") },
-                                    set: { raw in
-                                        entry.aliases = raw
-                                            .split(separator: ",")
-                                            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                                            .filter { !$0.isEmpty }
-                                    }
-                                )
-                            )
-                            Button(role: .destructive) {
-                                let idToRemove = entry.id
-                                appState.settings.vocabularyEntries.removeAll { $0.id == idToRemove }
-                                appState.saveSettings()
-                            } label: {
-                                Image(systemName: "trash")
-                            }
-                            .buttonStyle(.borderless)
-                        }
-                    }
+            VocabularySection()
+
+            Section {
+                DisclosureGroup("詳しい設定") {
+                    SettingsField(
+                        title: "speech プログラムの場所",
+                        help: "自分で入れた speech.cpp を使う場合だけ指定します。",
+                        prompt: "自動",
+                        text: $appState.settings.speechBinaryPathOverride.orEmpty
+                    )
                 }
             }
         }
         .formStyle(.grouped)
-        .onChange(of: appState.settings) { _, _ in
-            appState.saveSettings()
+        .onAppear { appState.refreshModelStates() }
+        .onChange(of: appState.settings) { appState.saveSettings() }
+        .onChange(of: appState.settings.speechBinaryPathOverride) { appState.refreshModelStates() }
+    }
+}
+
+private struct VocabularySection: View {
+    @EnvironmentObject private var appState: AppState
+    @State private var newTerm = ""
+    @State private var newReading = ""
+    @State private var newAliases = ""
+
+    var body: some View {
+        Section {
+            Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 8) {
+                GridRow {
+                    Text("正しい表記")
+                    Text("読み")
+                    Text("間違いやすい表記")
+                    Text("")
+                }
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+
+                ForEach($appState.settings.vocabularyEntries) { $entry in
+                    VocabularyRow(entry: $entry) {
+                        appState.settings.vocabularyEntries.removeAll { [id = entry.id] in $0.id == id }
+                    }
+                }
+
+                GridRow {
+                    TextField("正しい表記", text: $newTerm, prompt: Text("例: MeetRec"))
+                    TextField("読み", text: $newReading, prompt: Text("例: ミートレック"))
+                    TextField("間違いやすい表記", text: $newAliases, prompt: Text("例: ミートレク、meet rec"))
+                    Button("追加", action: add)
+                        .disabled(newTerm.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                .onSubmit(add)
+            }
+            .labelsHidden()
+            .textFieldStyle(.roundedBorder)
+            .multilineTextAlignment(.leading)
+        } header: {
+            Text("単語の登録")
+        } footer: {
+            Text("「間違いやすい表記」を文字起こしのあとで正しい表記に直します。複数あるときは「、」で区切ってください。「読み」は録音中の速報で使います。")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    private func addVocabularyEntry() {
+    private func add() {
         let term = newTerm.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty else { return }
-        let reading = newReading.trimmingCharacters(in: .whitespacesAndNewlines)
-        let aliases = newAliases
-            .split(separator: ",")
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
         appState.settings.vocabularyEntries.append(
-            VocabularyEntry(term: term, reading: reading, aliases: aliases)
+            VocabularyEntry(
+                term: term,
+                reading: newReading.trimmingCharacters(in: .whitespacesAndNewlines),
+                aliases: VocabularyEntry.aliases(from: newAliases)
+            )
         )
         newTerm = ""
         newReading = ""
         newAliases = ""
-        appState.saveSettings()
     }
 }
 
-private struct VoiceprintsSettingsTab: View {
+private struct VocabularyRow: View {
+    @Binding var entry: VocabularyEntry
+    let onDelete: () -> Void
+    /// The text as typed; rebuilding it from the parsed list would swallow each separator.
+    @State private var aliases: String
+
+    init(entry: Binding<VocabularyEntry>, onDelete: @escaping () -> Void) {
+        _entry = entry
+        self.onDelete = onDelete
+        _aliases = State(initialValue: entry.wrappedValue.aliases.joined(separator: "、"))
+    }
+
+    var body: some View {
+        GridRow {
+            TextField("正しい表記", text: $entry.term)
+            TextField("読み", text: $entry.reading)
+            TextField("間違いやすい表記", text: $aliases)
+                .onChange(of: aliases) { _, text in
+                    entry.aliases = VocabularyEntry.aliases(from: text)
+                }
+            IconButton(title: "「\(entry.term)」を削除", systemImage: "trash", role: .destructive, action: onDelete)
+        }
+    }
+}
+
+// MARK: - Speakers
+
+private struct SpeakersSettingsTab: View {
     @EnvironmentObject private var appState: AppState
     @State private var renamingRecord: VoiceprintRecord?
-    @State private var renameDraft: String = ""
+    @State private var renameDraft = ""
 
     var body: some View {
         Form {
-            Section("声紋メモリ設定") {
-                Toggle("リネームした話者の声紋をローカル学習し、次回以降の会議で自動ラベル付けする", isOn: $appState.settings.enableVoiceprintMemory)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text("一致判定しきい値（コサイン類似度）")
-                        Spacer()
-                        Text(String(format: "%.2f", appState.settings.voiceprintMatchThreshold))
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-                    Slider(
-                        value: $appState.settings.voiceprintMatchThreshold,
-                        in: 0.55...0.90,
-                        step: 0.01
+            Section("話者の判別") {
+                Toggle(isOn: $appState.settings.enableDiarization) {
+                    SettingsLabel(
+                        title: "相手側の声を人ごとに分ける",
+                        help: "「Speaker 1」のような仮の名前が付き、あとから変更できます。マイクの声は常に自分の発言になります。"
                     )
-                    Text("値が高いほど厳密に一致判定します（推奨: 0.70〜0.75）。特徴量のみローカル保存され外部送信はされません。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Section("声を覚える") {
+                Toggle(isOn: $appState.settings.enableVoiceprintMemory) {
+                    SettingsLabel(
+                        title: "名前を付けた人の声を覚える",
+                        help: "次の会議から自動で名前が付きます。声の特徴だけをこの Mac に保存し、外部には送りません。"
+                    )
+                }
+                if appState.settings.enableVoiceprintMemory {
+                    LabeledContent {
+                        Slider(value: $appState.settings.voiceprintMatchThreshold, in: 0.55...0.90, step: 0.01) {
+                            Text("同じ人とみなす基準")
+                        } minimumValueLabel: {
+                            Text("ゆるい")
+                        } maximumValueLabel: {
+                            Text("厳しい")
+                        }
+                        .labelsHidden()
+                        .font(.callout)
+                        .frame(width: 280)
+                    } label: {
+                        SettingsLabel(
+                            title: "同じ人とみなす基準",
+                            help: "別の人の名前が付くときは厳しく、覚えたはずの名前が付かないときはゆるくします。"
+                        )
+                    }
                 }
             }
 
             Section {
                 if appState.voiceprints.isEmpty {
-                    Text("まだ声紋が登録されていません。会議詳細画面で相手話者（Speaker 1 等）を実名にリネームすると自動で声紋が学習されます。")
-                        .font(.caption)
+                    Text("まだありません。会議の話者に名前を付けると、ここに並びます。")
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(appState.voiceprints) { record in
-                        HStack {
-                            Image(systemName: "person.wave.2.fill")
-                                .foregroundStyle(.blue)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(record.displayName)
-                                    .font(.subheadline.weight(.medium))
-                                Text("学習回数: \(record.sampleCount) 回 ・ 更新: \(record.updatedAt.formatted(date: .abbreviated, time: .shortened))")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
+                        HStack(spacing: 12) {
+                            SettingsLabel(
+                                title: record.displayName,
+                                help: "\(record.sampleCount) 回の会議から・\(record.updatedAt.formatted(date: .abbreviated, time: .omitted)) に更新"
+                            )
                             Spacer()
-                            Button {
+                            IconButton(title: "「\(record.displayName)」の名前を変更", systemImage: "pencil") {
                                 renameDraft = record.displayName
                                 renamingRecord = record
-                            } label: {
-                                Image(systemName: "pencil")
                             }
-                            .buttonStyle(.borderless)
-
-                            Button(role: .destructive) {
+                            IconButton(title: "「\(record.displayName)」の声を削除", systemImage: "trash", role: .destructive) {
                                 appState.deleteVoiceprint(id: record.id)
-                            } label: {
-                                Image(systemName: "trash")
                             }
-                            .buttonStyle(.borderless)
                         }
                     }
-
-                    Button("登録済み声紋をすべて削除", role: .destructive) {
+                    Button("すべて削除", role: .destructive) {
                         appState.clearAllVoiceprints()
                     }
                 }
             } header: {
-                Text("登録済みの声紋（\(appState.voiceprints.count) 名）")
+                Text(appState.voiceprints.isEmpty ? "覚えた声" : "覚えた声（\(appState.voiceprints.count) 人）")
             }
         }
         .formStyle(.grouped)
-        .onAppear {
-            appState.refreshVoiceprints()
-        }
-        .onChange(of: appState.settings) { _, _ in
-            appState.saveSettings()
-        }
+        .onAppear { appState.refreshVoiceprints() }
+        .onChange(of: appState.settings) { appState.saveSettings() }
         .sheet(item: $renamingRecord) { record in
             VStack(alignment: .leading, spacing: 14) {
-                Text("声紋の話者名を変更")
+                Text("名前を変更")
                     .font(.headline)
-                TextField("話者名", text: $renameDraft)
+                TextField("名前", text: $renameDraft)
                     .textFieldStyle(.roundedBorder)
                 HStack {
                     Spacer()
-                    Button("キャンセル") { renamingRecord = nil }
+                    Button("キャンセル", role: .cancel) { renamingRecord = nil }
+                        .keyboardShortcut(.cancelAction)
                     Button("保存") {
                         appState.renameVoiceprint(id: record.id, newName: renameDraft)
                         renamingRecord = nil
                     }
                     .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
                     .disabled(renameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
@@ -306,321 +478,460 @@ private struct VoiceprintsSettingsTab: View {
     }
 }
 
-private struct LLMSettingsTab: View {
+// MARK: - AI
+
+private struct AISettingsTab: View {
     @EnvironmentObject private var appState: AppState
     @State private var editingProfileID: UUID?
-    @State private var apiKeyDraft: String = ""
-    @State private var testStatusMessage: String?
-    @State private var isTesting = false
 
     var body: some View {
         HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("プロファイル")
+                Text("議事録を作る AI")
                     .font(.headline)
 
                 List(selection: $editingProfileID) {
                     ForEach(appState.settings.llmProfiles) { profile in
                         HStack {
-                            VStack(alignment: .leading) {
-                                Text(profile.name).font(.subheadline.weight(.medium))
-                                Text(profile.model).font(.caption).foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(profile.name)
+                                    .fontWeight(.medium)
+                                Text(profile.isLocal ? "この Mac の中で処理" : "外部に送信")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
                             }
                             Spacer()
                             if appState.settings.selectedLLMProfileID == profile.id {
                                 Image(systemName: "checkmark.circle.fill")
                                     .foregroundStyle(.green)
+                                    .accessibilityLabel("使用中")
                             }
                         }
+                        .padding(.vertical, 2)
+                        .accessibilityElement(children: .combine)
                         .tag(profile.id)
                     }
                 }
-                .frame(width: 210)
+                .border(.separator)
 
-                HStack {
-                    Menu {
-                        Button("Claude (Anthropic 公式 API) を追加") {
-                            let newProfile = LLMProfile(
-                                name: "Claude (Anthropic 公式)",
-                                providerType: .anthropic,
-                                baseURL: "https://api.anthropic.com/v1",
-                                model: "claude-sonnet-5-6",
-                                requiresAPIKey: true,
-                                maxTokens: 4096
-                            )
-                            appState.settings.llmProfiles.append(newProfile)
-                            editingProfileID = newProfile.id
-                            appState.saveSettings()
-                        }
-                        Button("OpenAI 互換 API を追加") {
-                            let newProfile = LLMProfile(
-                                name: "カスタム OpenAI 互換 API",
-                                providerType: .openAICompatible,
-                                baseURL: "https://api.openai.com/v1",
-                                model: "gpt-4.1-mini"
-                            )
-                            appState.settings.llmProfiles.append(newProfile)
-                            editingProfileID = newProfile.id
-                            appState.saveSettings()
-                        }
-                    } label: {
-                        Image(systemName: "plus")
-                    }
-                    .menuStyle(.borderlessButton)
-                    .frame(width: 24)
-
-                    Button {
-                        guard let id = editingProfileID else { return }
-                        appState.settings.llmProfiles.removeAll { $0.id == id }
-                        if appState.settings.selectedLLMProfileID == id {
-                            appState.settings.selectedLLMProfileID = nil
-                        }
-                        editingProfileID = appState.settings.llmProfiles.first?.id
-                        appState.saveSettings()
-                    } label: {
-                        Image(systemName: "minus")
-                    }
-                    .disabled(editingProfileID == nil)
+                HStack(spacing: 4) {
+                    addMenu
+                    IconButton(title: "選んだ AI を一覧から削除", systemImage: "minus", action: removeProfile)
+                        .disabled(editingProfileID == nil)
                 }
             }
+            .frame(width: 210)
 
-            if let idx = appState.settings.llmProfiles.firstIndex(where: { $0.id == editingProfileID }) {
-                let profile = appState.settings.llmProfiles[idx]
-                Form {
-                    Section("接続設定") {
-                        TextField("プロファイル名", text: $appState.settings.llmProfiles[idx].name)
-                        Picker("API 形式", selection: $appState.settings.llmProfiles[idx].providerType) {
-                            ForEach(LLMProviderType.allCases) { type in
-                                Text(type.displayName).tag(type)
-                            }
-                        }
-                        TextField("Base URL", text: $appState.settings.llmProfiles[idx].baseURL)
-                        TextField("Model 名", text: $appState.settings.llmProfiles[idx].model)
-                        Toggle("API Key が必要（クラウド BYOK）", isOn: $appState.settings.llmProfiles[idx].requiresAPIKey)
-                        SecureField("API Key（Keychain に暗号化保存）", text: $apiKeyDraft)
-                            .onChange(of: apiKeyDraft) { _, newValue in
-                                appState.saveAPIKey(newValue, for: profile)
-                            }
-                    }
-
-                    Section("推論制御・タイムアウト") {
-                        if profile.providerType == .anthropic {
-                            Stepper(
-                                "最大出力トークン数: \(appState.settings.llmProfiles[idx].maxTokens)",
-                                value: $appState.settings.llmProfiles[idx].maxTokens,
-                                in: 512...16384,
-                                step: 512
-                            )
-                        } else {
-                            Toggle(
-                                "思考出力を無効化 (Qwen3 等向け enable_thinking: false)",
-                                isOn: $appState.settings.llmProfiles[idx].disableThinking
-                            )
-                        }
-                        Stepper(
-                            "タイムアウト: \(Int(appState.settings.llmProfiles[idx].timeoutSeconds)) 秒",
-                            value: $appState.settings.llmProfiles[idx].timeoutSeconds,
-                            in: 30...600,
-                            step: 30
-                        )
-                    }
-
-                    Section {
-                        HStack {
-                            Button(appState.settings.selectedLLMProfileID == profile.id ? "使用中" : "このプロファイルを使用") {
-                                appState.settings.selectedLLMProfileID = profile.id
-                                appState.saveSettings()
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(appState.settings.selectedLLMProfileID == profile.id)
-
-                            Button("接続テスト") {
-                                runConnectionTest(profile: appState.settings.llmProfiles[idx])
-                            }
-                            .disabled(isTesting)
-
-                            if isTesting {
-                                ProgressView().controlSize(.small)
-                            }
-                        }
-
-                        if let msg = testStatusMessage {
-                            Text(msg)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                .formStyle(.grouped)
-                .onChange(of: appState.settings.llmProfiles[idx]) { _, _ in
-                    appState.saveSettings()
-                }
+            if let profile = appState.settings.llmProfiles.first(where: { $0.id == editingProfileID }) {
+                AIProfileForm(profile: $appState.settings.llmProfiles.element(profile))
+                    .id(profile.id)
             } else {
-                Text("左から LLM プロファイルを選択してください")
+                Text("左の一覧から選んでください")
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .padding(12)
         .onAppear {
             editingProfileID = appState.settings.selectedLLMProfileID ?? appState.settings.llmProfiles.first?.id
-            loadDraftKey()
         }
-        .onChange(of: editingProfileID) { _, _ in
-            testStatusMessage = nil
-            loadDraftKey()
+        .onChange(of: appState.settings) { appState.saveSettings() }
+    }
+
+    private var addMenu: some View {
+        Menu {
+            Button("Claude（ant コマンドでログイン）") {
+                add(LLMProfile(
+                    name: "Claude（ant コマンド）",
+                    providerType: .anthropicAntCLI,
+                    baseURL: "https://api.anthropic.com/v1",
+                    model: "claude-sonnet-5-6",
+                    requiresAPIKey: false,
+                    maxTokens: 4096
+                ))
+            }
+            Button("Claude（API キー）") {
+                add(LLMProfile(
+                    name: "Claude（API キー）",
+                    providerType: .anthropic,
+                    baseURL: "https://api.anthropic.com/v1",
+                    model: "claude-sonnet-5-6",
+                    requiresAPIKey: true,
+                    maxTokens: 4096
+                ))
+            }
+            Button("そのほか（OpenAI 互換の API）") {
+                add(LLMProfile(
+                    name: "新しい AI",
+                    providerType: .openAICompatible,
+                    baseURL: "https://api.openai.com/v1",
+                    model: "gpt-4.1-mini"
+                ))
+            }
+        } label: {
+            Label("AI を追加", systemImage: "plus")
+                .labelStyle(.iconOnly)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("AI を追加")
+    }
+
+    private func add(_ profile: LLMProfile) {
+        appState.settings.llmProfiles.append(profile)
+        editingProfileID = profile.id
+    }
+
+    private func removeProfile() {
+        guard let id = editingProfileID else { return }
+        editingProfileID = appState.settings.llmProfiles.first { $0.id != id }?.id
+        if appState.settings.selectedLLMProfileID == id {
+            appState.settings.selectedLLMProfileID = nil
+        }
+        appState.settings.llmProfiles.removeAll { $0.id == id }
+    }
+}
+
+private struct AIProfileForm: View {
+    @EnvironmentObject private var appState: AppState
+    @Binding var profile: LLMProfile
+    @State private var apiKeyDraft = ""
+    @State private var statusMessage: String?
+    @State private var isBusy = false
+
+    private var isInUse: Bool { appState.settings.selectedLLMProfileID == profile.id }
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent {
+                    Button(isInUse ? "使うのをやめる" : "この AI を使う") {
+                        appState.settings.selectedLLMProfileID = isInUse ? nil : profile.id
+                    }
+                } label: {
+                    SettingsLabel(
+                        title: isInUse ? "この AI を使用中" : "使用していません",
+                        help: profile.isLocal
+                            ? "文字起こしはこの Mac の外に出ません。"
+                            : "議事録を作るとき、文字起こしがこのサービスに送られます。"
+                    )
+                }
+            }
+
+            Section("接続") {
+                field("名前", text: $profile.name)
+                if profile.supportedProviderTypes.count > 1 {
+                    Picker("ログイン方法", selection: $profile.providerType) {
+                        ForEach(profile.supportedProviderTypes) { type in
+                            Text(type.displayName).tag(type)
+                        }
+                    }
+                    .onChange(of: profile.providerType) { _, newType in
+                        profile.requiresAPIKey = (newType != .anthropicAntCLI)
+                        if newType == .anthropic && profile.baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            profile.baseURL = "https://api.anthropic.com/v1"
+                        }
+                    }
+                }
+                field("モデル", prompt: "例: qwen3:8b", text: $profile.model)
+                if profile.providerType == .anthropicAntCLI {
+                    antStatus
+                } else {
+                    field("接続先の URL", prompt: "https://", text: $profile.baseURL)
+                    Toggle("API キーを使う", isOn: $profile.requiresAPIKey)
+                    if profile.requiresAPIKey {
+                        LabeledContent {
+                            SecureField("API キー", text: $apiKeyDraft, prompt: Text("未入力"))
+                                .labelsHidden()
+                                .textFieldStyle(.roundedBorder)
+                                .multilineTextAlignment(.leading)
+                                .frame(width: 220)
+                                .onChange(of: apiKeyDraft) { _, key in
+                                    appState.saveAPIKey(key, for: profile)
+                                }
+                        } label: {
+                            SettingsLabel(title: "API キー", help: "macOS のキーチェーンに保存します。")
+                        }
+                    }
+                }
+                HStack(spacing: 8) {
+                    Button("接続を確認", action: testConnection)
+                        .disabled(isBusy)
+                    if isBusy {
+                        ProgressView().controlSize(.small)
+                    }
+                    if let statusMessage {
+                        Text(statusMessage)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
+                }
+            }
+
+            Section {
+                DisclosureGroup("詳しい設定") {
+                    Stepper(value: $profile.timeoutSeconds, in: 30...600, step: 30) {
+                        LabeledContent("待つ時間の上限", value: "\(Int(profile.timeoutSeconds)) 秒")
+                    }
+                    if profile.providerType == .openAICompatible {
+                        Toggle(isOn: $profile.disableThinking) {
+                            SettingsLabel(title: "考える過程を省く", help: "Qwen3 などで、議事録に考える過程が混ざるときにオンにします。")
+                        }
+                    } else {
+                        Stepper(value: $profile.maxTokens, in: 512...16384, step: 512) {
+                            LabeledContent("議事録の長さの上限", value: "\(profile.maxTokens) トークン")
+                        }
+                    }
+                    if profile.providerType == .anthropicAntCLI {
+                        field("ant のプロファイル", prompt: "使用中のもの", text: $profile.antProfileName.orEmpty)
+                        field("ant コマンドの場所", prompt: "自動", text: $profile.antBinaryPathOverride.orEmpty)
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear {
+            if profile.requiresAPIKey { apiKeyDraft = appState.apiKey(for: profile) }
+        }
+        .onChange(of: profile.requiresAPIKey) { _, isRequired in
+            if isRequired { apiKeyDraft = appState.apiKey(for: profile) }
         }
     }
 
-    private func loadDraftKey() {
-        guard let id = editingProfileID,
-              let profile = appState.settings.llmProfiles.first(where: { $0.id == id }) else {
-            apiKeyDraft = ""
-            return
+    /// Narrower than `SettingsField`: the list of services takes part of the width.
+    private func field(_ title: String, prompt: String = "", text: Binding<String>) -> some View {
+        LabeledContent(title) {
+            TextField(title, text: text, prompt: Text(prompt))
+                .labelsHidden()
+                .textFieldStyle(.roundedBorder)
+                .multilineTextAlignment(.leading)
+                .frame(width: 220)
         }
-        apiKeyDraft = appState.apiKey(for: profile)
     }
 
-    private func runConnectionTest(profile: LLMProfile) {
-        isTesting = true
-        testStatusMessage = "接続テスト中..."
+    @ViewBuilder
+    private var antStatus: some View {
+        if AntBinaryLocator.resolveBinaryURL(overridePath: profile.antBinaryPathOverride) == nil {
+            SettingsWarning(message: "ant コマンドが見つかりません。ターミナルで brew install anthropics/tap/ant を実行してください。")
+        } else {
+            HStack(spacing: 8) {
+                Button("ブラウザでログイン") {
+                    run("ブラウザでログインしてください...") { try await AntCLIClient().runBrowserLogin(profile: $0) }
+                }
+                Button("ログイン状態を確認") {
+                    run("確認しています...") { try await AntCLIClient().checkAuthStatus(profile: $0) }
+                }
+            }
+            .disabled(isBusy)
+        }
+    }
+
+    private func testConnection() {
         let key = apiKeyDraft
         let client = appState.llmClient
+        run("接続しています...") { profile in
+            let reply = try await client.testConnection(profile: profile, apiKey: key)
+            return "接続できました（応答: \(reply)）"
+        }
+    }
+
+    private func run(_ message: String, _ work: @escaping @Sendable (LLMProfile) async throws -> String) {
+        isBusy = true
+        statusMessage = message
+        let profile = profile
         Task {
             do {
-                let reply = try await client.testConnection(profile: profile, apiKey: key)
-                testStatusMessage = "接続成功: \(reply)"
+                statusMessage = try await work(profile)
             } catch {
-                testStatusMessage = "失敗: \(error.localizedDescription)"
+                statusMessage = "できませんでした: \(error.localizedDescription)"
             }
-            isTesting = false
+            isBusy = false
         }
     }
 }
+
+// MARK: - Templates
 
 private struct TemplatesSettingsTab: View {
     @EnvironmentObject private var appState: AppState
     @State private var editingTemplateID: UUID?
 
     var body: some View {
-        HStack(spacing: 16) {
+        HStack(alignment: .top, spacing: 16) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("議事録テンプレート")
+                Text("議事録のテンプレート")
                     .font(.headline)
 
                 List(selection: $editingTemplateID) {
-                    ForEach(appState.settings.templates) { tpl in
-                        Text(tpl.name).tag(tpl.id)
+                    ForEach(appState.settings.templates) { template in
+                        HStack {
+                            Text(template.name)
+                            Spacer()
+                            if appState.settings.selectedTemplateID == template.id {
+                                Text("標準")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .accessibilityElement(children: .combine)
+                        .tag(template.id)
                     }
                 }
-                .frame(width: 190)
+                .border(.separator)
 
-                HStack {
-                    Button {
-                        let tpl = PromptTemplate(
-                            name: "新規テンプレート",
-                            systemPrompt: PromptTemplates.regularMeeting.systemPrompt,
-                            userPromptTemplate: PromptTemplates.regularMeeting.userPromptTemplate,
-                            isBuiltIn: false
-                        )
-                        appState.settings.templates.append(tpl)
-                        editingTemplateID = tpl.id
-                        appState.saveSettings()
-                    } label: {
-                        Image(systemName: "plus")
-                    }
+                HStack(spacing: 4) {
+                    IconButton(title: "テンプレートを追加", systemImage: "plus", action: addTemplate)
+                    IconButton(title: "選んだテンプレートを削除", systemImage: "minus", action: removeTemplate)
+                        .disabled(editingTemplate?.isBuiltIn != false)
+                }
+            }
+            .frame(width: 210)
 
-                    Button {
-                        guard let id = editingTemplateID,
-                              let tpl = appState.settings.templates.first(where: { $0.id == id }),
-                              !tpl.isBuiltIn else { return }
-                        appState.settings.templates.removeAll { $0.id == id }
-                        editingTemplateID = appState.settings.templates.first?.id
-                        appState.saveSettings()
-                    } label: {
-                        Image(systemName: "minus")
+            if let current = editingTemplate {
+                let template = $appState.settings.templates.element(current)
+                VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("名前").fontWeight(.medium)
+                        HStack {
+                            TextField("名前", text: template.name)
+                                .textFieldStyle(.roundedBorder)
+                            Button("標準にする") {
+                                appState.settings.selectedTemplateID = template.wrappedValue.id
+                            }
+                            .disabled(appState.settings.selectedTemplateID == template.wrappedValue.id)
+                            .help("新しい会議の議事録に、このテンプレートを使います")
+                        }
                     }
-                    .disabled(
-                        editingTemplateID == nil ||
-                        appState.settings.templates.first(where: { $0.id == editingTemplateID })?.isBuiltIn == true
+                    editor("AI の役割", help: "どんな立場で、何に気を付けて書くかを伝えます。", text: template.systemPrompt)
+                        .frame(height: 130)
+                    editor(
+                        "議事録の書き方",
+                        help: "{{meeting_title}} は会議名、{{date}} は日時、{{participants}} は参加者、{{transcript}} は文字起こしに置き換わります。",
+                        text: template.userPromptTemplate
                     )
                 }
             }
-
-            if let idx = appState.settings.templates.firstIndex(where: { $0.id == editingTemplateID }) {
-                VStack(alignment: .leading, spacing: 10) {
-                    TextField("テンプレート名", text: $appState.settings.templates[idx].name)
-                        .textFieldStyle(.roundedBorder)
-
-                    Text("システムプロンプト")
-                        .font(.caption.weight(.semibold))
-                    TextEditor(text: $appState.settings.templates[idx].systemPrompt)
-                        .font(.body.monospaced())
-                        .frame(height: 90)
-                        .border(.quaternary)
-
-                    Text("ユーザープロンプト（利用可能変数: {{meeting_title}}, {{date}}, {{participants}}, {{transcript}}）")
-                        .font(.caption.weight(.semibold))
-                    TextEditor(text: $appState.settings.templates[idx].userPromptTemplate)
-                        .font(.body.monospaced())
-                        .frame(maxHeight: .infinity)
-                        .border(.quaternary)
-
-                    HStack {
-                        Button("デフォルトに設定") {
-                            appState.settings.selectedTemplateID = appState.settings.templates[idx].id
-                            appState.saveSettings()
-                        }
-                        .disabled(appState.settings.selectedTemplateID == appState.settings.templates[idx].id)
-                        Spacer()
-                    }
-                }
-                .onChange(of: appState.settings.templates[idx]) { _, _ in
-                    appState.saveSettings()
-                }
-            }
         }
-        .onAppear {
-            editingTemplateID = appState.settings.selectedTemplateID
+        .padding(12)
+        .onAppear { editingTemplateID = appState.settings.selectedTemplateID }
+        .onChange(of: appState.settings) { appState.saveSettings() }
+    }
+
+    private var editingTemplate: PromptTemplate? {
+        appState.settings.templates.first { $0.id == editingTemplateID }
+    }
+
+    private func editor(_ title: String, help: String, text: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).fontWeight(.medium)
+            Text(help)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            TextEditor(text: text)
+                .font(.body)
+                .lineSpacing(3)
+                .padding(4)
+                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.separator))
+                .accessibilityLabel(title)
         }
     }
+
+    private func addTemplate() {
+        let template = PromptTemplate(
+            name: "新しいテンプレート",
+            systemPrompt: PromptTemplates.regularMeeting.systemPrompt,
+            userPromptTemplate: PromptTemplates.regularMeeting.userPromptTemplate,
+            isBuiltIn: false
+        )
+        appState.settings.templates.append(template)
+        editingTemplateID = template.id
+    }
+
+    private func removeTemplate() {
+        guard let template = editingTemplate, !template.isBuiltIn else { return }
+        appState.settings.templates.removeAll { $0.id == template.id }
+        editingTemplateID = appState.settings.templates.first?.id
+    }
 }
+
+// MARK: - Models
 
 private struct ModelsSettingsTab: View {
     @EnvironmentObject private var appState: AppState
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("保存先: \(appState.store.modelsDirectory.path)")
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Text("合計ディスク使用量: \(ModelManager.formatByteCount(appState.totalModelBytes))（物理メモリ: \(SystemMemoryAdvisor.physicalMemoryGB) GB）")
-                        .font(.subheadline.weight(.medium))
-                }
-                Spacer()
-                Button("Finder で開く") {
-                    appState.revealModelsFolderInFinder()
-                }
-                Button("再読み込み") {
-                    appState.refreshModelStates()
-                }
+        let required = ModelCatalog.requiredAssets(for: appState.settings)
+        Form {
+            Section {
+                ModelSetupRow()
             }
-
-            Divider()
-
-            ScrollView {
-                VStack(spacing: 8) {
-                    ForEach(ModelCatalog.allAssets) { asset in
-                        ModelAssetRow(asset: asset)
-                    }
+            Section("今の設定で使うモデル") {
+                ForEach(required) { ModelAssetRow(asset: $0) }
+            }
+            Section("ほかのモデル") {
+                ForEach(ModelCatalog.allAssets.filter { !required.contains($0) }) { ModelAssetRow(asset: $0) }
+            }
+            Section {
+                LabeledContent {
+                    Button("Finder で開く") { appState.revealModelsFolderInFinder() }
+                } label: {
+                    SettingsLabel(
+                        title: "使用中の容量: \(ModelManager.formatByteCount(appState.totalModelBytes))",
+                        help: (appState.store.modelsDirectory.path as NSString).abbreviatingWithTildeInPath
+                    )
                 }
             }
         }
-        .onAppear {
-            appState.refreshModelStates()
+        .formStyle(.grouped)
+        .onAppear { appState.refreshModelStates() }
+    }
+}
+
+private struct ModelAssetRow: View {
+    @EnvironmentObject private var appState: AppState
+    let asset: ModelAsset
+
+    var body: some View {
+        let state = appState.modelStates[asset.id] ?? .notInstalled
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                SettingsLabel(title: asset.name, help: asset.description)
+                if case .downloading(let progress, let message) = state {
+                    ProgressView(value: max(0, min(1, progress)))
+                        .accessibilityLabel("ダウンロードの進み具合")
+                    Text(message)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                } else if case .failed(let error) = state {
+                    SettingsWarning(message: error)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            switch state {
+            case .notInstalled, .failed:
+                Text(ModelManager.formatByteCount(asset.estimatedBytes))
+                    .foregroundStyle(.secondary)
+                Button("ダウンロード") { appState.downloadModel(asset) }
+                    .disabled(appState.isBatchDownloadingModels)
+                    .accessibilityLabel("\(asset.name)のモデルをダウンロード")
+            case .downloading:
+                EmptyView()
+            case .installed(let bytes):
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                    .accessibilityLabel("ダウンロード済み")
+                Text(ModelManager.formatByteCount(bytes))
+                    .foregroundStyle(.secondary)
+                IconButton(title: "\(asset.name)のモデルを削除", systemImage: "trash", role: .destructive) {
+                    appState.deleteModel(asset)
+                }
+            }
         }
     }
 }

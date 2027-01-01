@@ -27,7 +27,7 @@ public final class WhisperKitEngine: TranscriptionEngine, @unchecked Sendable {
             throw TranscriptionError.audioFileMissing(audioURL)
         }
 
-        progress?(0.1, "Whisper large-v3-turbo モデルをロード中（CoreML）...")
+        progress?(0.1, "文字起こしのモデルを読み込んでいます...")
         try FileManager.default.createDirectory(at: modelsDirectory, withIntermediateDirectories: true)
 
         let config = WhisperKitConfig(
@@ -43,7 +43,7 @@ public final class WhisperKitEngine: TranscriptionEngine, @unchecked Sendable {
         let whisper = try await WhisperKit(config)
         self.pipe = whisper
 
-        progress?(0.4, "Whisper large-v3-turbo で \(track == .microphone ? "マイク" : "システム")音声を文字起こし中...")
+        progress?(0.4, "\(track == .microphone ? "自分" : "相手")の声を文字起こししています...")
         let options = DecodingOptions(
             task: .transcribe,
             language: language,
@@ -74,7 +74,7 @@ public final class WhisperKitEngine: TranscriptionEngine, @unchecked Sendable {
             }
         }
 
-        progress?(0.95, "Whisper モデルをメモリから解放中...")
+        progress?(0.95, "文字起こしの結果をまとめています...")
         await unloadModel()
         return segments
     }

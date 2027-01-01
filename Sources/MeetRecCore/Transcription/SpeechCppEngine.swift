@@ -93,22 +93,19 @@ public final class SpeechCppEngine: TranscriptionEngine, @unchecked Sendable {
     private let appSupportRoot: URL
     private let binaryOverridePath: String?
     private let transcriptMode: HaasTranscriptMode
-    private let customVocabulary: [String]
 
     public init(
         modelName: String = "haas-ja-v1.5",
         modelsDirectory: URL,
         appSupportRoot: URL,
         binaryOverridePath: String? = nil,
-        transcriptMode: HaasTranscriptMode = .intended,
-        customVocabulary: [String] = []
+        transcriptMode: HaasTranscriptMode = .intended
     ) {
         self.modelName = modelName
         self.modelsDirectory = modelsDirectory
         self.appSupportRoot = appSupportRoot
         self.binaryOverridePath = binaryOverridePath
         self.transcriptMode = transcriptMode
-        self.customVocabulary = customVocabulary
     }
 
     public func transcribe(
@@ -126,29 +123,23 @@ public final class SpeechCppEngine: TranscriptionEngine, @unchecked Sendable {
             appSupportRoot: appSupportRoot
         ) else {
             throw TranscriptionError.binaryNotFound(
-                "speech.cpp がインストールされていません。オンボーディングまたは設定のモデル管理から導入してください。"
+                "設定の「モデル」からダウンロードしてください。"
             )
         }
 
-        progress?(0.1, "Haas-ja-v1.5 で \(track == .microphone ? "マイク" : "システム")音声を文字起こし中...")
+        progress?(0.1, "\(track == .microphone ? "自分" : "相手")の声を文字起こししています...")
 
-        var arguments: [String] = [
+        // `speech` rejects --timestamps together with --keywords. Times are required to assign speakers, so the
+        // vocabulary is applied afterwards by VocabularyPostProcessor instead of being passed to the model.
+        let arguments: [String] = [
             "asr",
             modelName,
             "--vad", "silero-vad",
             "--timestamps",
             "--format", "json",
             "--transcript-mode", transcriptMode.rawValue,
+            audioURL.path,
         ]
-
-        let cleanKeywords = customVocabulary
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-        if !cleanKeywords.isEmpty {
-            arguments.append(contentsOf: ["--keywords", cleanKeywords.joined(separator: "\n")])
-        }
-
-        arguments.append(audioURL.path)
 
         let output = try await Self.runProcess(
             executableURL: binaryURL,
@@ -162,7 +153,7 @@ public final class SpeechCppEngine: TranscriptionEngine, @unchecked Sendable {
             throw TranscriptionError.processFailed(exitCode: output.exitCode, stderr: output.stderr)
         }
 
-        progress?(0.95, "文字起こし結果を解析中...")
+        progress?(0.95, "文字起こしの結果をまとめています...")
         let defaultSpeaker = track == .microphone ? SpeakerProfile.selfID : SpeakerProfile.unknownID
         return try SpeechCppOutputParser.parse(
             stdout: output.stdout,

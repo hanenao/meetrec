@@ -87,6 +87,72 @@ struct CorePipelineHelpersTests {
         #expect(extracted == "### 決定事項\n- Claude 直接連携を有効化")
     }
 
+    @Test("Builds ant CLI arguments and stdin JSON payload cleanly")
+    func buildsAntCLIArgsAndPayload() throws {
+        let profile = LLMProfile(
+            name: "Claude (ant CLI)",
+            providerType: .anthropicAntCLI,
+            baseURL: "https://api.anthropic.com/v1",
+            model: "claude-sonnet-5-6",
+            requiresAPIKey: false,
+            maxTokens: 2048,
+            antProfileName: "work"
+        )
+
+        let args = AntCLIClient.buildArguments(profile: profile)
+        #expect(args == ["--format", "json", "--no-color", "--profile", "work", "messages", "create"])
+
+        let payloadData = try AntCLIClient.buildStdinPayload(
+            profile: profile,
+            systemPrompt: "sys prompt",
+            userPrompt: "user prompt"
+        )
+        let json = try #require(try JSONSerialization.jsonObject(with: payloadData) as? [String: Any])
+        #expect(json["model"] as? String == "claude-sonnet-5-6")
+        #expect(json["max_tokens"] as? Int == 2048)
+        #expect(json["system"] as? String == "sys prompt")
+        let messages = try #require(json["messages"] as? [[String: String]])
+        #expect(messages.count == 1)
+        #expect(messages[0]["role"] == "user")
+        #expect(messages[0]["content"] == "user prompt")
+    }
+
+    @Test("LLMProfile.supportedProviderTypes restricts ant CLI and Anthropic API to Claude profiles only")
+    func supportedProviderTypesFiltering() {
+        let claude = LLMProfile(
+            name: "Claude (Anthropic 公式)",
+            providerType: .anthropic,
+            baseURL: "https://api.anthropic.com/v1",
+            model: "claude-sonnet-5-6"
+        )
+        #expect(claude.supportedProviderTypes == [.anthropicAntCLI, .anthropic])
+
+        let gemini = LLMProfile(
+            name: "Gemini (OpenAI互換 / BYOK)",
+            providerType: .openAICompatible,
+            baseURL: "https://generativelanguage.googleapis.com/v1beta/openai",
+            model: "gemini-2.5-flash"
+        )
+        #expect(gemini.supportedProviderTypes == [.openAICompatible])
+
+        let openRouter = LLMProfile(
+            name: "OpenRouter (Claude 経由)",
+            providerType: .openAICompatible,
+            baseURL: "https://openrouter.ai/api/v1",
+            model: "anthropic/claude-sonnet-4"
+        )
+        #expect(openRouter.supportedProviderTypes == [.openAICompatible])
+
+        let ollama = LLMProfile(
+            name: "Ollama (ローカル)",
+            providerType: .openAICompatible,
+            baseURL: "http://localhost:11434/v1",
+            model: "qwen3:8b",
+            requiresAPIKey: false
+        )
+        #expect(ollama.supportedProviderTypes == [.openAICompatible])
+    }
+
     @Test("Strips <think> tags from reasoning model responses")
     func stripsThinkTags() {
         let raw = "<think>internal reasoning\nline2</think>\n### 1. 概要\n決定しました。"

@@ -12,7 +12,7 @@ public enum ModelManagerError: Error, LocalizedError {
         case .installFailed(let message):
             return "モデルのインストールに失敗しました: \(message)"
         case .missingSpeechCLI:
-            return "先に「speech.cpp ランタイム」をインストールしてください。"
+            return "先に「日本語の文字起こしに使うプログラム」をダウンロードしてください。"
         }
     }
 }
@@ -52,7 +52,8 @@ public final class ModelManager: Sendable {
     }
 
     public var parakeetModelsDirectory: URL {
-        store.modelsDirectory.appendingPathComponent("parakeet-tdt-v3", isDirectory: true)
+        // FluidAudio's AsrModels resolves `<parent>/<repo.folderName>` = `parakeet-tdt-0.6b-v3`.
+        store.modelsDirectory.appendingPathComponent("parakeet-tdt-0.6b-v3", isDirectory: true)
     }
 
     public var whisperModelsDirectory: URL {
@@ -102,14 +103,20 @@ public final class ModelManager: Sendable {
         case .sttParakeetFluidAudio:
             let dir = parakeetModelsDirectory
             guard fm.fileExists(atPath: dir.path) else { return .notInstalled }
+            guard AsrModels.modelsExist(at: dir, version: .v3) || Self.fileOrDirectorySize(at: dir) > 100_000_000 else {
+                return .notInstalled
+            }
             let size = Self.fileOrDirectorySize(at: dir)
             return size > 20_000_000 ? .installed(diskBytes: size) : .notInstalled
 
         case .sttWhisperKit:
             let dir = whisperModelsDirectory
             guard fm.fileExists(atPath: dir.path) else { return .notInstalled }
+            if Self.containsIncompleteDownload(in: dir) {
+                return .notInstalled
+            }
             let size = Self.fileOrDirectorySize(at: dir)
-            return size > 10_000_000 ? .installed(diskBytes: size) : .notInstalled
+            return size > 100_000_000 ? .installed(diskBytes: size) : .notInstalled
 
         case .diarizationFluidAudio:
             let dir = fluidAudioModelsDirectory
@@ -147,7 +154,7 @@ public final class ModelManager: Sendable {
             try await downloadSpeechCppModel(asset: asset, binaryOverridePath: binaryOverridePath, progress: progress)
 
         case .sttParakeetFluidAudio:
-            progress?(0.02, "Hugging Face へ接続中（Parakeet TDT v3）...")
+            progress?(0.02, "接続しています...")
             let maxSeen = OSAllocatedUnfairLock(initialState: 0.02)
             _ = try await AsrModels.download(to: parakeetModelsDirectory, version: .v3) { dp in
                 let raw = max(0.02, min(0.99, dp.fractionCompleted))
@@ -156,12 +163,12 @@ public final class ModelManager: Sendable {
                     return current
                 }
                 let pct = Int((reported * 100).rounded())
-                progress?(reported, "Parakeet TDT v3 を取得中... (\(pct)%)")
+                progress?(reported, "ダウンロード中... (\(pct)%)")
             }
             progress?(1.0, "ダウンロード完了")
 
         case .sttWhisperKit:
-            progress?(0.02, "Hugging Face へ接続中（Whisper large-v3-turbo）...")
+            progress?(0.02, "接続しています...")
             let maxSeen = OSAllocatedUnfairLock(initialState: 0.02)
             _ = try await WhisperKit.download(
                 variant: asset.modelIdentifier,
@@ -173,12 +180,12 @@ public final class ModelManager: Sendable {
                     return current
                 }
                 let pct = Int((reported * 100).rounded())
-                progress?(reported, "Whisper large-v3-turbo をダウンロード中... (\(pct)%)")
+                progress?(reported, "ダウンロード中... (\(pct)%)")
             }
             progress?(1.0, "ダウンロード完了")
 
         case .diarizationFluidAudio:
-            progress?(0.02, "Hugging Face へ接続中（Pyannote + WeSpeaker）...")
+            progress?(0.02, "接続しています...")
             let maxSeen = OSAllocatedUnfairLock(initialState: 0.02)
             _ = try await OfflineDiarizerModels.load(from: fluidAudioModelsDirectory) { dp in
                 let raw = max(0.02, min(0.99, dp.fractionCompleted))
@@ -187,7 +194,7 @@ public final class ModelManager: Sendable {
                     return current
                 }
                 let pct = Int((reported * 100).rounded())
-                progress?(reported, "話者分離 CoreML モデルを準備中... (\(pct)%)")
+                progress?(reported, "ダウンロード中... (\(pct)%)")
             }
             progress?(1.0, "ダウンロード完了")
         }
@@ -224,6 +231,10 @@ public final class ModelManager: Sendable {
             if fm.fileExists(atPath: parakeetModelsDirectory.path) {
                 try fm.removeItem(at: parakeetModelsDirectory)
             }
+            let legacyDir = store.modelsDirectory.appendingPathComponent("parakeet-tdt-v3", isDirectory: true)
+            if fm.fileExists(atPath: legacyDir.path) {
+                try? fm.removeItem(at: legacyDir)
+            }
 
         case .sttWhisperKit:
             if fm.fileExists(atPath: whisperModelsDirectory.path) {
@@ -256,7 +267,7 @@ public final class ModelManager: Sendable {
         let estimatedBytes = max(1, asset.estimatedBytes)
         let progressState = OSAllocatedUnfairLock(initialState: 0.03)
 
-        progress?(0.03, "Hugging Face から \(asset.name) を取得開始...")
+        progress?(0.03, "接続しています...")
 
         // Monitor real byte growth in SPEECH_MODEL_DIR so progress updates smoothly even when CLI output is non-TTY.
         let watcher = Task {
@@ -295,7 +306,7 @@ public final class ModelManager: Sendable {
                     return current
                 }
                 let pct = Int((reported * 100).rounded())
-                progress?(reported, "Hugging Face からダウンロード中... (\(pct)%)")
+                progress?(reported, "ダウンロード中... (\(pct)%)")
             }
         }
 
@@ -310,7 +321,7 @@ public final class ModelManager: Sendable {
         asset: ModelAsset,
         progress: (@Sendable (Double, String) -> Void)?
     ) async throws {
-        progress?(0.05, "speech.cpp インストーラを取得中...")
+        progress?(0.05, "接続しています...")
 
         let shareDir = URL(fileURLWithPath: (NSHomeDirectory() as NSString).appendingPathComponent(".local/share/speech.cpp"))
         let baselineBytes = Self.fileOrDirectorySize(at: shareDir)
@@ -334,8 +345,8 @@ public final class ModelManager: Sendable {
                 }
                 let pct = Int((reported * 100).rounded())
                 let msg = delta > 0
-                    ? "speech.cpp ランタイムを展開・検証中... (\(pct)%)"
-                    : "speech.cpp ランタイムをダウンロード中... (\(pct)%)"
+                    ? "展開して確認しています... (\(pct)%)"
+                    : "ダウンロード中... (\(pct)%)"
                 progress?(reported, msg)
             }
         }
@@ -356,7 +367,7 @@ public final class ModelManager: Sendable {
                     return current
                 }
                 let pct = Int((reported * 100).rounded())
-                progress?(reported, "speech.cpp ランタイムを取得中... (\(pct)%)")
+                progress?(reported, "ダウンロード中... (\(pct)%)")
             } else {
                 let clean = chunk.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !clean.isEmpty {
@@ -381,7 +392,7 @@ public final class ModelManager: Sendable {
             }
             try? fm.createSymbolicLink(at: managedBin, withDestinationURL: localBin)
         }
-        progress?(1.0, "speech.cpp ランタイムの導入完了")
+        progress?(1.0, "ダウンロード完了")
     }
 
     private func findSpeechModelSize(modelIdentifier: String) -> Int64 {
@@ -446,6 +457,19 @@ public final class ModelManager: Sendable {
             }
         }
         return total
+    }
+
+    public static func containsIncompleteDownload(in url: URL) -> Bool {
+        let fm = FileManager.default
+        guard let enumerator = fm.enumerator(at: url, includingPropertiesForKeys: nil) else {
+            return false
+        }
+        for case let fileURL as URL in enumerator {
+            if fileURL.lastPathComponent.hasSuffix(".incomplete") || fileURL.lastPathComponent.hasSuffix(".part") {
+                return true
+            }
+        }
+        return false
     }
 
     public static func formatByteCount(_ bytes: Int64) -> String {
