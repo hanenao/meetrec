@@ -110,12 +110,14 @@ struct TranscriptAlignerTests {
 
     @Test("New speakers never reuse the number of a merged or renamed speaker")
     func newSpeakerNumberIsUnique() {
-        var meeting = Meeting(title: "t", directoryName: "d", speakers: [
-            SpeakerProfile(id: "self", displayName: "自分", isSelf: true),
-            SpeakerProfile(id: "SPEAKER_01", displayName: "田中"),
-            SpeakerProfile(id: "SPEAKER_02", displayName: "Speaker 2", mergedIntoID: "SPEAKER_01"),
-            SpeakerProfile(id: "UNKNOWN", displayName: "Speaker 3"),
-        ])
+        var meeting = Meeting(
+            title: "t", directoryName: "d",
+            speakers: [
+                SpeakerProfile(id: "self", displayName: "自分", isSelf: true),
+                SpeakerProfile(id: "SPEAKER_01", displayName: "田中"),
+                SpeakerProfile(id: "SPEAKER_02", displayName: "Speaker 2", mergedIntoID: "SPEAKER_01"),
+                SpeakerProfile(id: "UNKNOWN", displayName: "Speaker 3"),
+            ])
         #expect(TranscriptAligner.addSpeaker(to: &meeting).id == "SPEAKER_04")
         #expect(TranscriptAligner.addSpeaker(to: &meeting).id == "SPEAKER_05")
     }

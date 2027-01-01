@@ -48,47 +48,49 @@ struct MeetingPresentationTests {
     @Test("議事録の Markdown を見出し・箇条書き・TODO・表に分ける")
     func blocks() {
         let markdown = """
-        ### 1. 概要
-        一行目
-        二行目
+            ### 1. 概要
+            一行目
+            二行目
 
-        - 親
-          - 子
-            続き
-        - [ ] 予約する
-        - [x] 確認する
-        1. 最初
-        ---
-        | 担当 | 期限 |
-        |---|:--:|
-        | 佐藤 | 金曜 |
-        | 田中 |
-        > 引用
-        ```
-        # code
-        ```
-        """
-        #expect(MarkdownDocument.blocks(in: markdown).map(\.kind) == [
-            .heading(level: 3, text: "1. 概要"),
-            .paragraph("一行目\n二行目"),
-            .item(marker: .bullet, level: 0, text: "親"),
-            .item(marker: .bullet, level: 1, text: "子\n続き"),
-            .item(marker: .task(isDone: false), level: 0, text: "予約する"),
-            .item(marker: .task(isDone: true), level: 0, text: "確認する"),
-            .item(marker: .number(1), level: 0, text: "最初"),
-            .rule,
-            .table(header: ["担当", "期限"], rows: [["佐藤", "金曜"], ["田中", ""]]),
-            .quote("引用"),
-            .code("# code"),
-        ])
+            - 親
+              - 子
+                続き
+            - [ ] 予約する
+            - [x] 確認する
+            1. 最初
+            ---
+            | 担当 | 期限 |
+            |---|:--:|
+            | 佐藤 | 金曜 |
+            | 田中 |
+            > 引用
+            ```
+            # code
+            ```
+            """
+        #expect(
+            MarkdownDocument.blocks(in: markdown).map(\.kind) == [
+                .heading(level: 3, text: "1. 概要"),
+                .paragraph("一行目\n二行目"),
+                .item(marker: .bullet, level: 0, text: "親"),
+                .item(marker: .bullet, level: 1, text: "子\n続き"),
+                .item(marker: .task(isDone: false), level: 0, text: "予約する"),
+                .item(marker: .task(isDone: true), level: 0, text: "確認する"),
+                .item(marker: .number(1), level: 0, text: "最初"),
+                .rule,
+                .table(header: ["担当", "期限"], rows: [["佐藤", "金曜"], ["田中", ""]]),
+                .quote("引用"),
+                .code("# code"),
+            ])
     }
 
     @Test("全体が markdown フェンスで囲まれた回答も中身を表示する")
     func markdownFence() {
         let blocks = MarkdownDocument.blocks(in: "```markdown\r\n## 決定事項\r\n- A\r\n```")
-        #expect(blocks.map(\.kind) == [
-            .heading(level: 2, text: "決定事項"), .item(marker: .bullet, level: 0, text: "A"),
-        ])
+        #expect(
+            blocks.map(\.kind) == [
+                .heading(level: 2, text: "決定事項"), .item(marker: .bullet, level: 0, text: "A"),
+            ])
     }
 
     @Test("TODO のチェックは対象の行だけを書き換える")
@@ -162,8 +164,9 @@ struct MeetingPresentationTests {
     @Test("今の設定に必要なモデルだけを求める")
     func requiredModels() {
         var settings = AppSettings()
-        #expect(ModelCatalog.requiredAssets(for: settings).map(\.id)
-            == ["speech-cpp-cli", "haas-ja-v1.5", "silero-vad", "fluidaudio-diarization"])
+        #expect(
+            ModelCatalog.requiredAssets(for: settings).map(\.id)
+                == ["speech-cpp-cli", "haas-ja-v1.5", "silero-vad", "fluidaudio-diarization"])
         settings.selectedSTTEngine = .whisperLargeV3Turbo
         settings.enableDiarization = false
         #expect(ModelCatalog.requiredAssets(for: settings).map(\.id) == ["whisper-large-v3-turbo"])

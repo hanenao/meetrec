@@ -6,7 +6,8 @@ public enum MarkdownExporter {
         iso.formatOptions = [.withInternetDateTime]
 
         let participants = meeting.activeSpeakers.map(\.displayName)
-        let participantsYAML = participants.isEmpty
+        let participantsYAML =
+            participants.isEmpty
             ? "  - 自分"
             : participants.map { "  - \(escapeYAML($0))" }.joined(separator: "\n")
 
@@ -25,7 +26,8 @@ public enum MarkdownExporter {
         ]
 
         if let summary = meeting.summaryMarkdown?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !summary.isEmpty {
+            !summary.isEmpty
+        {
             lines.append("## 要約・議事録")
             lines.append("")
             lines.append(summary)

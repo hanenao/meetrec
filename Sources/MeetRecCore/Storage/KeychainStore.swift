@@ -37,7 +37,7 @@ public final class KeychainStore: SecretStore, Sendable {
         let existingStatus = SecItemCopyMatching(query as CFDictionary, nil)
         if existingStatus == errSecSuccess {
             let attributesToUpdate: [String: Any] = [
-                kSecValueData as String: data,
+                kSecValueData as String: data
             ]
             let status = SecItemUpdate(query as CFDictionary, attributesToUpdate as CFDictionary)
             guard status == errSecSuccess else {

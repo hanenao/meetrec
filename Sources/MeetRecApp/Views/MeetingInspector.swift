@@ -14,10 +14,13 @@ struct MeetingInspector: View {
             }
 
             Section("議事録") {
-                Picker("テンプレート", selection: Binding(
-                    get: { appState.template(for: meeting).id },
-                    set: { appState.setTemplate($0, for: meeting.id) }
-                )) {
+                Picker(
+                    "テンプレート",
+                    selection: Binding(
+                        get: { appState.template(for: meeting).id },
+                        set: { appState.setTemplate($0, for: meeting.id) }
+                    )
+                ) {
                     ForEach(appState.settings.templates) { template in
                         Text(template.name).tag(template.id)
                     }

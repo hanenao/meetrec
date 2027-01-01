@@ -1,8 +1,10 @@
 APP_NAME       := MeetRec
-VERSION        := 0.1.0
+# tagpr がリリース時に Info.plist のバージョンを更新する
+VERSION        := $(shell /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)
 CONFIG         ?= debug
 BUILD_DIR      := build
 DIST_DIR       := dist
+SWIFT_SOURCES  := Package.swift Sources Tests
 APP_BUNDLE     := $(BUILD_DIR)/$(APP_NAME).app
 SIGN_IDENTITY  ?= -
 
@@ -11,7 +13,7 @@ ifneq ($(wildcard $(XCODE_PLUGIN_DIR)/libSwiftUIMacros.dylib),)
 SWIFT_FLAGS    += -Xswiftc -plugin-path -Xswiftc $(XCODE_PLUGIN_DIR)
 endif
 
-.PHONY: help resolve build release bundle bundle-release run run-fg test clean dmg install-speech
+.PHONY: help resolve build release bundle bundle-release run run-fg test fmt lint version clean dmg install-speech
 
 help: ## 利用可能なタスク一覧を表示
 	@echo "$(APP_NAME) v$(VERSION) タスクランナー"
@@ -44,6 +46,15 @@ run-fg: bundle ## .app バンドルをフォアグラウンドで起動（標準
 
 test: ## ユニットテストを実行
 	swift test $(SWIFT_FLAGS)
+
+fmt: ## コードを整形
+	swift format --in-place --parallel --recursive $(SWIFT_SOURCES)
+
+lint: ## 整形とコーディング規約を確認
+	swift format lint --strict --parallel --recursive $(SWIFT_SOURCES)
+
+version: ## アプリのバージョンを表示
+	@echo "$(VERSION)"
 
 dmg: bundle-release ## リリース .app から配布用 .dmg を作成
 	@chmod +x scripts/build-dmg.sh

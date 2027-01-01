@@ -89,7 +89,8 @@ public final class MeetingAutoDetectionMonitor: NSObject, ObservableObject, UNUs
 
         // If previously detected app is no longer active, clear banner
         if let current = detectedApp,
-           !activeApps.contains(where: { $0.bundleID.caseInsensitiveCompare(current.bundleID) == .orderedSame }) {
+            !activeApps.contains(where: { $0.bundleID.caseInsensitiveCompare(current.bundleID) == .orderedSame })
+        {
             detectedApp = nil
         }
 

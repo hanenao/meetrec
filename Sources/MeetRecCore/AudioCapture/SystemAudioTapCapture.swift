@@ -99,7 +99,8 @@ public final class SystemAudioTapCapture: @unchecked Sendable {
                 }
 
                 guard let sourceFormat = AVAudioFormat(streamDescription: &streamDesc),
-                      let converter = AVAudioConverter(from: sourceFormat, to: targetFormat) else {
+                    let converter = AVAudioConverter(from: sourceFormat, to: targetFormat)
+                else {
                     throw SystemAudioTapError.unsupportedAudioFormat
                 }
 
@@ -164,10 +165,12 @@ public final class SystemAudioTapCapture: @unchecked Sendable {
 
                     let ratio = targetFormat.sampleRate / sourceFormat.sampleRate
                     let outCapacity = AVAudioFrameCount(Double(frameCount) * ratio) + 64
-                    guard let outPCM = AVAudioPCMBuffer(
-                        pcmFormat: targetFormat,
-                        frameCapacity: max(64, outCapacity)
-                    ) else { return }
+                    guard
+                        let outPCM = AVAudioPCMBuffer(
+                            pcmFormat: targetFormat,
+                            frameCapacity: max(64, outCapacity)
+                        )
+                    else { return }
 
                     var convError: NSError?
                     var fed = false
@@ -182,8 +185,9 @@ public final class SystemAudioTapCapture: @unchecked Sendable {
                     }
 
                     guard status != .error, convError == nil,
-                          outPCM.frameLength > 0,
-                          let samples = outPCM.floatChannelData?[0] else {
+                        outPCM.frameLength > 0,
+                        let samples = outPCM.floatChannelData?[0]
+                    else {
                         return
                     }
 

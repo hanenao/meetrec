@@ -99,10 +99,11 @@ public enum TranscriptAligner {
 
             var resolvedName: String?
             if id != SpeakerProfile.unknownID,
-               let emb,
-               let vpStore = voiceprintStore,
-               let match = vpStore.match(embedding: emb, threshold: voiceprintThreshold),
-               !usedVoiceprintNames.contains(match.record.displayName) {
+                let emb,
+                let vpStore = voiceprintStore,
+                let match = vpStore.match(embedding: emb, threshold: voiceprintThreshold),
+                !usedVoiceprintNames.contains(match.record.displayName)
+            {
                 resolvedName = match.record.displayName
                 usedVoiceprintNames.insert(match.record.displayName)
             }
@@ -158,7 +159,8 @@ public enum TranscriptAligner {
     /// Changes who said a single utterance.
     public static func assignSpeaker(segmentID: UUID, to speakerID: String, meeting: inout Meeting) {
         guard meeting.activeSpeakers.contains(where: { $0.id == speakerID }),
-              let idx = meeting.segments.firstIndex(where: { $0.id == segmentID }) else { return }
+            let idx = meeting.segments.firstIndex(where: { $0.id == segmentID })
+        else { return }
         meeting.segments[idx].speakerID = speakerID
         meeting.updatedAt = Date()
     }
@@ -180,11 +182,13 @@ public enum TranscriptAligner {
     /// The utterances that `alignAndMerge` joined into `segment`, or an empty array if it is a single one.
     /// - Parameter original: the saved transcription result of the segment's track.
     public static func utterances(in segment: TranscriptSegment, original: [TranscriptSegment]) -> [TranscriptSegment] {
-        let parts = original
+        let parts =
+            original
             .filter { $0.track == segment.track && $0.startTime >= segment.startTime && $0.endTime <= segment.endTime }
             .sorted { $0.startTime < $1.startTime }
         guard parts.count > 1,
-              parts.dropFirst().reduce(parts[0].text, { joinText($0, $1.text) }) == segment.text else { return [] }
+            parts.dropFirst().reduce(parts[0].text, { joinText($0, $1.text) }) == segment.text
+        else { return [] }
         return parts
     }
 
@@ -274,9 +278,10 @@ public enum TranscriptAligner {
 
         for seg in segments.dropFirst() {
             if let last = result.last,
-               last.speakerID == seg.speakerID,
-               last.track == seg.track,
-               (seg.startTime - last.endTime) <= maxGap {
+                last.speakerID == seg.speakerID,
+                last.track == seg.track,
+                (seg.startTime - last.endTime) <= maxGap
+            {
                 let joinedText = joinText(last.text, seg.text)
                 result[result.count - 1] = TranscriptSegment(
                     id: last.id,

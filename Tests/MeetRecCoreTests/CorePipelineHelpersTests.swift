@@ -7,8 +7,8 @@ struct CorePipelineHelpersTests {
     @Test("Parses speech.cpp JSON output with segments")
     func parsesSpeechCppJSON() throws {
         let json = """
-        {"file":"mic.wav","text":"テストです。よろしくお願いします。","stop":"complete","segments":[{"start":0.12,"end":1.45,"text":"テストです。"},{"start":1.8,"end":3.2,"text":"よろしくお願いします。"}]}
-        """
+            {"file":"mic.wav","text":"テストです。よろしくお願いします。","stop":"complete","segments":[{"start":0.12,"end":1.45,"text":"テストです。"},{"start":1.8,"end":3.2,"text":"よろしくお願いします。"}]}
+            """
         let segments = try SpeechCppOutputParser.parse(
             stdout: json,
             track: .microphone,
@@ -78,8 +78,8 @@ struct CorePipelineHelpersTests {
         #expect(json["temperature"] == nil)
 
         let responseJSON = """
-        {"id":"msg_123","type":"message","role":"assistant","content":[{"type":"thinking","thinking":"step by step"},{"type":"text","text":"### 決定事項\\n- Claude 直接連携を有効化"}]}
-        """
+            {"id":"msg_123","type":"message","role":"assistant","content":[{"type":"thinking","thinking":"step by step"},{"type":"text","text":"### 決定事項\\n- Claude 直接連携を有効化"}]}
+            """
         let extracted = try OpenAICompatibleClient.extractContent(
             from: Data(responseJSON.utf8),
             providerType: .anthropic

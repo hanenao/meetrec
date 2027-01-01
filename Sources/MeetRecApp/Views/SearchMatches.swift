@@ -39,10 +39,18 @@ struct MatchBar: View {
             Spacer(minLength: 8)
             if matches.tab == .transcript {
                 ControlGroup {
-                    Button { matches.step(by: -1) } label: { Label("前の一致", systemImage: "chevron.up") }
-                        .help("前の一致 (⇧⌘G)")
-                    Button { matches.step(by: 1) } label: { Label("次の一致", systemImage: "chevron.down") }
-                        .help("次の一致 (⌘G)")
+                    Button {
+                        matches.step(by: -1)
+                    } label: {
+                        Label("前の一致", systemImage: "chevron.up")
+                    }
+                    .help("前の一致 (⇧⌘G)")
+                    Button {
+                        matches.step(by: 1)
+                    } label: {
+                        Label("次の一致", systemImage: "chevron.down")
+                    }
+                    .help("次の一致 (⌘G)")
                 }
                 .labelStyle(.iconOnly)
                 .fixedSize()
@@ -73,7 +81,8 @@ extension AttributedString {
         var result = self
         var start = result.startIndex
         while start < result.endIndex,
-              let match = result[start...].range(of: query, options: TextSearch.options) {
+            let match = result[start...].range(of: query, options: TextSearch.options)
+        {
             // Dark text on yellow reads equally well in light and dark mode.
             result[match].backgroundColor = isCurrent ? .orange : .yellow
             result[match].foregroundColor = .black

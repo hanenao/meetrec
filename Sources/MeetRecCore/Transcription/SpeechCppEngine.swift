@@ -26,7 +26,8 @@ public enum SpeechCppOutputParser {
         guard !trimmed.isEmpty else { return [] }
 
         let decoder = JSONDecoder()
-        let lines = trimmed
+        let lines =
+            trimmed
             .split(whereSeparator: \.isNewline)
             .map { String($0).trimmingCharacters(in: .whitespaces) }
             .filter { $0.hasPrefix("{") && $0.hasSuffix("}") }
@@ -34,14 +35,16 @@ public enum SpeechCppOutputParser {
         var decodedObjects: [SpeechCppJSONOutput] = []
         for line in lines {
             if let data = line.data(using: .utf8),
-               let obj = try? decoder.decode(SpeechCppJSONOutput.self, from: data) {
+                let obj = try? decoder.decode(SpeechCppJSONOutput.self, from: data)
+            {
                 decodedObjects.append(obj)
             }
         }
 
         if decodedObjects.isEmpty,
-           let data = trimmed.data(using: .utf8),
-           let single = try? decoder.decode(SpeechCppJSONOutput.self, from: data) {
+            let data = trimmed.data(using: .utf8),
+            let single = try? decoder.decode(SpeechCppJSONOutput.self, from: data)
+        {
             decodedObjects.append(single)
         }
 
@@ -118,10 +121,12 @@ public final class SpeechCppEngine: TranscriptionEngine, @unchecked Sendable {
             throw TranscriptionError.audioFileMissing(audioURL)
         }
 
-        guard let binaryURL = SpeechBinaryLocator.resolveBinaryURL(
-            overridePath: binaryOverridePath,
-            appSupportRoot: appSupportRoot
-        ) else {
+        guard
+            let binaryURL = SpeechBinaryLocator.resolveBinaryURL(
+                overridePath: binaryOverridePath,
+                appSupportRoot: appSupportRoot
+            )
+        else {
             throw TranscriptionError.binaryNotFound(
                 "設定の「モデル」からダウンロードしてください。"
             )
@@ -145,7 +150,7 @@ public final class SpeechCppEngine: TranscriptionEngine, @unchecked Sendable {
             executableURL: binaryURL,
             arguments: arguments,
             environment: [
-                "SPEECH_MODEL_DIR": modelsDirectory.path,
+                "SPEECH_MODEL_DIR": modelsDirectory.path
             ]
         )
 
@@ -234,11 +239,12 @@ public final class SpeechCppEngine: TranscriptionEngine, @unchecked Sendable {
                 let outStr = String(data: finalOut, encoding: .utf8) ?? ""
                 let errStr = String(data: finalErr, encoding: .utf8) ?? ""
 
-                continuation.resume(returning: ProcessOutput(
-                    exitCode: proc.terminationStatus,
-                    stdout: outStr,
-                    stderr: errStr
-                ))
+                continuation.resume(
+                    returning: ProcessOutput(
+                        exitCode: proc.terminationStatus,
+                        stdout: outStr,
+                        stderr: errStr
+                    ))
             }
 
             do {

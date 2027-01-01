@@ -62,12 +62,12 @@ struct LiveTranscriptionTests {
         )
         try stream.start()
         stream.feed([0, 1])
-        stream.feed([-1, 2]) // Out-of-range samples are clamped.
+        stream.feed([-1, 2])  // Out-of-range samples are clamped.
 
         try await wait { !recorder.errors.withLock { $0.isEmpty } }
         #expect(recorder.lines.withLock { $0.map(\.text) } == ["完了しました。"])
         #expect(recorder.errors.withLock { $0 } == [.processExited(code: 3, detail: "speech: 0000ff7f0180ff7f")])
-        stream.feed([0]) // Harmless after the process is gone.
+        stream.feed([0])  // Harmless after the process is gone.
     }
 
     @Test("A process that cannot keep up is stopped without blocking the caller")

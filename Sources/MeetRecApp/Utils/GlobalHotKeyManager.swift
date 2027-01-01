@@ -48,7 +48,7 @@ public final class GlobalHotKeyManager {
         guard installStatus == noErr else { return }
 
         // Cmd + Shift + R (kVK_ANSI_R = 15)
-        let hotKeyID = EventHotKeyID(signature: OSType(0x4D524543), id: 1) // 'MREC'
+        let hotKeyID = EventHotKeyID(signature: OSType(0x4D524543), id: 1)  // 'MREC'
         let modifiers = UInt32(cmdKey | shiftKey)
         RegisterEventHotKey(
             UInt32(kVK_ANSI_R),

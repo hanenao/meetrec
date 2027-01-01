@@ -96,7 +96,8 @@ public final class ParakeetEngine: TranscriptionEngine, @unchecked Sendable {
         var segEnd = timings[0].endTime
 
         func flush() {
-            let cleaned = bufferText
+            let cleaned =
+                bufferText
                 .replacingOccurrences(of: "▁", with: " ")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             if !cleaned.isEmpty {

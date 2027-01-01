@@ -152,7 +152,8 @@ public struct Meeting: Codable, Sendable, Identifiable, Equatable {
     public func displayName(for speakerID: String) -> String {
         if let profile = speakers.first(where: { $0.id == speakerID }) {
             if let merged = profile.mergedIntoID,
-               let target = speakers.first(where: { $0.id == merged }) {
+                let target = speakers.first(where: { $0.id == merged })
+            {
                 return target.displayName
             }
             return profile.displayName

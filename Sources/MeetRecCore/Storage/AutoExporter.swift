@@ -80,9 +80,10 @@ public enum AutoExporter {
             let matches = regex.matches(in: note, range: NSRange(note.startIndex..., in: note))
             for match in matches.reversed() {
                 guard let whole = Range(match.range, in: note),
-                      let hash = Range(match.range(at: 1), in: note),
-                      let body = Range(match.range(at: 2), in: note),
-                      note[hash] == contentHash(String(note[body])) else { continue }
+                    let hash = Range(match.range(at: 1), in: note),
+                    let body = Range(match.range(at: 2), in: note),
+                    note[hash] == contentHash(String(note[body]))
+                else { continue }
                 return note.replacingCharacters(in: whole, with: block)
             }
         }
@@ -96,7 +97,8 @@ public enum AutoExporter {
     }
 
     private static func contentHash(_ text: String) -> String {
-        let normalized = text
+        let normalized =
+            text
             .replacingOccurrences(of: "\r\n", with: "\n")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return SHA256.hash(data: Data(normalized.utf8)).prefix(6).map { String(format: "%02x", $0) }.joined()
@@ -118,7 +120,8 @@ public enum AutoExporter {
         ]
 
         if let summary = meeting.summaryMarkdown?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !summary.isEmpty {
+            !summary.isEmpty
+        {
             lines.append("### 要約・議事録")
             lines.append("")
             lines.append(summary)
@@ -165,7 +168,7 @@ public enum AutoExporter {
             ]
         } else {
             components.queryItems = [
-                URLQueryItem(name: "path", value: fileURL.path),
+                URLQueryItem(name: "path", value: fileURL.path)
             ]
         }
         return components.url

@@ -60,13 +60,14 @@ public final class MicrophoneCapture: @unchecked Sendable {
 
         do {
             try installTapAndStart(referenceStartUptime: referenceStartUptime, handler: onSamples)
-            let observer = ObserverBox(value: NotificationCenter.default.addObserver(
-                forName: .AVAudioEngineConfigurationChange,
-                object: engine,
-                queue: nil
-            ) { [weak self] _ in
-                self?.handleConfigurationChange()
-            })
+            let observer = ObserverBox(
+                value: NotificationCenter.default.addObserver(
+                    forName: .AVAudioEngineConfigurationChange,
+                    object: engine,
+                    queue: nil
+                ) { [weak self] _ in
+                    self?.handleConfigurationChange()
+                })
             lock.withLock {
                 self.configObserver = observer
             }
@@ -118,10 +119,12 @@ public final class MicrophoneCapture: @unchecked Sendable {
 
             let ratio = targetFormat.sampleRate / inputFormat.sampleRate
             let estimatedCapacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 64
-            guard let outBuffer = AVAudioPCMBuffer(
-                pcmFormat: targetFormat,
-                frameCapacity: max(64, estimatedCapacity)
-            ) else { return }
+            guard
+                let outBuffer = AVAudioPCMBuffer(
+                    pcmFormat: targetFormat,
+                    frameCapacity: max(64, estimatedCapacity)
+                )
+            else { return }
 
             var error: NSError?
             var consumed = false
@@ -136,8 +139,9 @@ public final class MicrophoneCapture: @unchecked Sendable {
             }
 
             guard status != .error, error == nil,
-                  outBuffer.frameLength > 0,
-                  let channelData = outBuffer.floatChannelData?[0] else {
+                outBuffer.frameLength > 0,
+                let channelData = outBuffer.floatChannelData?[0]
+            else {
                 return
             }
 
