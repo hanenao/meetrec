@@ -215,22 +215,9 @@ public struct AntCLIClient: Sendable {
             process.standardOutput = stdoutPipe
             process.standardError = stderrPipe
 
-            let stdoutLock = OSAllocatedUnfairLock(initialState: Data())
-            let stderrLock = OSAllocatedUnfairLock(initialState: Data())
+            let stdout = PipeCollector(stdoutPipe)
+            let stderr = PipeCollector(stderrPipe)
             let resumedLock = OSAllocatedUnfairLock(initialState: false)
-
-            stdoutPipe.fileHandleForReading.readabilityHandler = { handle in
-                let chunk = handle.availableData
-                if !chunk.isEmpty {
-                    stdoutLock.withLock { $0.append(chunk) }
-                }
-            }
-            stderrPipe.fileHandleForReading.readabilityHandler = { handle in
-                let chunk = handle.availableData
-                if !chunk.isEmpty {
-                    stderrLock.withLock { $0.append(chunk) }
-                }
-            }
 
             let timeoutTimer = DispatchSource.makeTimerSource(queue: DispatchQueue.global())
             timeoutTimer.schedule(deadline: .now() + timeoutSeconds)
@@ -250,19 +237,8 @@ public struct AntCLIClient: Sendable {
 
             process.terminationHandler = { proc in
                 timeoutTimer.cancel()
-                stdoutPipe.fileHandleForReading.readabilityHandler = nil
-                stderrPipe.fileHandleForReading.readabilityHandler = nil
-
-                let remOut = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-                let remErr = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-                let finalOut = stdoutLock.withLock { buf -> Data in
-                    buf.append(remOut)
-                    return buf
-                }
-                let finalErr = stderrLock.withLock { buf -> Data in
-                    buf.append(remErr)
-                    return buf
-                }
+                let finalOut = stdout.waitUntilEnd()
+                let finalErr = stderr.waitUntilEnd()
 
                 let shouldResume = resumedLock.withLock { already -> Bool in
                     if already { return false }
