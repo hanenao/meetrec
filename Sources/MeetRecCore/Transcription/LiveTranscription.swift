@@ -77,6 +77,10 @@ public struct LiveEventParser: Sendable {
 final class LiveTranscriptionStream: @unchecked Sendable {
     /// Audio waiting to be written before the stream gives up (60 s of 16 kHz 16-bit mono).
     static let maxPendingBytes = 60 * 16_000 * 2
+    /// How long to wait for the rest of the output after the process exits, in case a child keeps the pipes open.
+    private static let outputGracePeriod: TimeInterval = 2
+
+    private enum Part { case stdout, stderr, process }
 
     private let process = Process()
     private let stdinPipe = Pipe()
@@ -92,6 +96,8 @@ final class LiveTranscriptionStream: @unchecked Sendable {
     private var stderrTail = Data()
     private var pendingBytes = 0
     private var isFinished = false
+    /// Parts that have not ended yet. The exit is reported after the last one, so no output is lost.
+    private var running: Set<Part> = [.stdout, .stderr, .process]
 
     init(
         track: AudioTrack,
@@ -118,6 +124,7 @@ final class LiveTranscriptionStream: @unchecked Sendable {
             let chunk = handle.availableData
             guard !chunk.isEmpty, let self else {
                 handle.readabilityHandler = nil
+                self?.end(.stdout)
                 return
             }
             self.receive(chunk)
@@ -126,20 +133,17 @@ final class LiveTranscriptionStream: @unchecked Sendable {
             let chunk = handle.availableData
             guard !chunk.isEmpty, let self else {
                 handle.readabilityHandler = nil
+                self?.end(.stderr)
                 return
             }
             self.lock.withLock { self.stderrTail = (self.stderrTail + chunk).suffix(400) }
         }
-        process.terminationHandler = { [weak self] proc in
+        process.terminationHandler = { [weak self] _ in
             guard let self else { return }
-            let detail = self.lock.withLock { String(decoding: self.stderrTail, as: UTF8.self) }
-            // Errors are prefixed with "speech:"; the rest is progress output of no use to the user.
-            let errors = detail.split(whereSeparator: \.isNewline).filter { $0.hasPrefix("speech:") }
-            self.finish(
-                reporting: .processExited(
-                    code: proc.terminationStatus,
-                    detail: errors.joined(separator: "\n")
-                ))
+            self.end(.process)
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + Self.outputGracePeriod) {
+                self.reportExit()
+            }
         }
         // Writing to a process that already exited must fail with EPIPE, not kill the app with SIGPIPE.
         _ = fcntl(stdinPipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
@@ -176,6 +180,21 @@ final class LiveTranscriptionStream: @unchecked Sendable {
 
     func stop() {
         finish(reporting: nil)
+    }
+
+    private func end(_ part: Part) {
+        let isLast = lock.withLock { running.remove(part) != nil && running.isEmpty }
+        if isLast {
+            reportExit()
+        }
+    }
+
+    /// Call only after the process has exited.
+    private func reportExit() {
+        let detail = lock.withLock { String(decoding: stderrTail, as: UTF8.self) }
+        // Errors are prefixed with "speech:"; the rest is progress output of no use to the user.
+        let errors = detail.split(whereSeparator: \.isNewline).filter { $0.hasPrefix("speech:") }
+        finish(reporting: .processExited(code: process.terminationStatus, detail: errors.joined(separator: "\n")))
     }
 
     private func finish(reporting error: LiveTranscriptionError?) {

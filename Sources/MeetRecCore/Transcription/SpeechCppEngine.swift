@@ -199,45 +199,17 @@ public final class SpeechCppEngine: TranscriptionEngine, @unchecked Sendable {
             process.standardOutput = stdoutPipe
             process.standardError = stderrPipe
 
-            let stdoutLock = OSAllocatedUnfairLock(initialState: Data())
-            let stderrLock = OSAllocatedUnfairLock(initialState: Data())
-
-            stdoutPipe.fileHandleForReading.readabilityHandler = { handle in
-                let chunk = handle.availableData
-                if !chunk.isEmpty {
-                    stdoutLock.withLock { $0.append(chunk) }
-                    if let text = String(data: chunk, encoding: .utf8) {
-                        onOutputChunk?(text)
-                    }
+            let reportChunk: @Sendable (Data) -> Void = { chunk in
+                if let text = String(data: chunk, encoding: .utf8) {
+                    onOutputChunk?(text)
                 }
             }
-            stderrPipe.fileHandleForReading.readabilityHandler = { handle in
-                let chunk = handle.availableData
-                if !chunk.isEmpty {
-                    stderrLock.withLock { $0.append(chunk) }
-                    if let text = String(data: chunk, encoding: .utf8) {
-                        onOutputChunk?(text)
-                    }
-                }
-            }
+            let stdout = PipeCollector(stdoutPipe, onChunk: reportChunk)
+            let stderr = PipeCollector(stderrPipe, onChunk: reportChunk)
 
             process.terminationHandler = { proc in
-                stdoutPipe.fileHandleForReading.readabilityHandler = nil
-                stderrPipe.fileHandleForReading.readabilityHandler = nil
-
-                let remOut = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-                let remErr = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-                let finalOut = stdoutLock.withLock { buf -> Data in
-                    buf.append(remOut)
-                    return buf
-                }
-                let finalErr = stderrLock.withLock { buf -> Data in
-                    buf.append(remErr)
-                    return buf
-                }
-
-                let outStr = String(data: finalOut, encoding: .utf8) ?? ""
-                let errStr = String(data: finalErr, encoding: .utf8) ?? ""
+                let outStr = String(data: stdout.waitUntilEnd(), encoding: .utf8) ?? ""
+                let errStr = String(data: stderr.waitUntilEnd(), encoding: .utf8) ?? ""
 
                 continuation.resume(
                     returning: ProcessOutput(

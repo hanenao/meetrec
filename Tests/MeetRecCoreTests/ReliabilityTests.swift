@@ -248,6 +248,35 @@ struct ReliabilityTests {
         #expect(output.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == "1000000")
     }
 
+    @Test("Everything a subprocess writes is returned, also what arrives after it exits")
+    func subprocessOutputIsComplete() async throws {
+        let shell = URL(fileURLWithPath: "/bin/sh")
+        let arguments = ["-c", "head -c 300000 /dev/zero | tr '\\0' a; (sleep 0.2; printf end; printf late >&2) & exit 3"]
+        let expected = String(repeating: "a", count: 300_000) + "end"
+
+        let speech = try await SpeechCppEngine.runProcess(executableURL: shell, arguments: arguments)
+        #expect(speech.exitCode == 3)
+        #expect(speech.stdout == expected)
+        #expect(speech.stderr == "late")
+
+        let ant = try await AntCLIClient.runCLI(
+            executableURL: shell, arguments: arguments, stdinData: nil, timeoutSeconds: 15)
+        #expect(ant.exitCode == 3)
+        #expect(ant.stdout == expected)
+        #expect(ant.stderr == "late")
+    }
+
+    @Test("A subprocess that cannot be launched throws")
+    func subprocessLaunchFailureThrows() async {
+        let missing = URL(fileURLWithPath: "/nonexistent/tool")
+        await #expect(throws: (any Error).self) {
+            try await SpeechCppEngine.runProcess(executableURL: missing, arguments: [])
+        }
+        await #expect(throws: (any Error).self) {
+            try await AntCLIClient.runCLI(executableURL: missing, arguments: [], stdinData: nil, timeoutSeconds: 15)
+        }
+    }
+
     @Test("TrackHealth reports start failures, silence and stalls")
     func trackHealth() {
         var mic = TrackHealth()

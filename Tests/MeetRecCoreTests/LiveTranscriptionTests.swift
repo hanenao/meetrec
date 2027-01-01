@@ -70,6 +70,37 @@ struct LiveTranscriptionTests {
         stream.feed([0])  // Harmless after the process is gone.
     }
 
+    @Test("Output that arrives after the process exits is read before the failure is reported")
+    func readsOutputAfterExit() async throws {
+        let recorder = Recorder()
+        // The background child keeps both pipes open and writes to them once the shell itself is gone.
+        let stream = makeStream(
+            """
+            (sleep 0.3; printf '%s\\n' '\(Self.completed)'; echo "speech: late" >&2) &
+            exit 3
+            """,
+            recorder
+        )
+        try stream.start()
+
+        try await wait { !recorder.errors.withLock { $0.isEmpty } }
+        #expect(recorder.lines.withLock { $0.map(\.text) } == ["完了しました。"])
+        #expect(recorder.errors.withLock { $0 } == [.processExited(code: 3, detail: "speech: late")])
+    }
+
+    @Test("A failure is reported even if something else keeps the output open")
+    func reportsExitWhileOutputStaysOpen() async throws {
+        let recorder = Recorder()
+        let stream = makeStream("echo 'speech: broken' >&2; sleep 8 & exit 3", recorder)
+        let clock = ContinuousClock()
+        let started = clock.now
+        try stream.start()
+
+        try await wait { !recorder.errors.withLock { $0.isEmpty } }
+        #expect(clock.now - started < .seconds(6))
+        #expect(recorder.errors.withLock { $0 } == [.processExited(code: 3, detail: "speech: broken")])
+    }
+
     @Test("A process that cannot keep up is stopped without blocking the caller")
     func stopsWhenTooSlow() async throws {
         let recorder = Recorder()
