@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MeetRec — 会議の録音と文字起こしを Mac の中で</title>
+<meta name="description" content="Zoom・Google Meet・Teams などの会議を録音し、文字起こしと話者の判別を Mac の中だけで行う macOS アプリ。ボットも仮想オーディオドライバも使いません。">
+<link rel="canonical" href="https://hanenao.github.io/meetrec/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="MeetRec — 会議の録音と文字起こしを Mac の中で">
+<meta property="og:description" content="ボットも仮想オーディオドライバも使わずに、会議を録音して文字起こしする macOS アプリ。">
+<meta property="og:url" content="https://hanenao.github.io/meetrec/">
+<meta property="og:image" content="https://hanenao.github.io/meetrec/images/og.png">
+<meta property="og:locale" content="ja_JP">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f3f6fa" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0e131b" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="images/icon-180.png">
+<link rel="stylesheet" href="style.css">
+<script src="main.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">本文へ移動</a>
+
+<header class="site-header wrap">
+  <a class="brand" href="./"><img src="images/icon-180.png" width="36" height="36" alt="">MeetRec</a>
+  <nav aria-label="メイン">
+    <a href="#data">データの扱い</a>
+    <a href="#install">インストール</a>
+    <a href="https://github.com/hanenao/meetrec">GitHub</a>
+  </nav>
+</header>
+
+<main id="main">
+  <section class="hero wrap">
+    <h1><span>会議の声を、</span><span>Mac の中だけで</span><span>文字に。</span></h1>
+    <div class="hero-side">
+      <p>Zoom、Google Meet、Teams などの会議を録音して、誰が何を話したかを書き起こす macOS アプリです。会議にボットを参加させる必要も、仮想オーディオドライバを入れる必要もありません。</p>
+      <div class="actions">
+        <a class="button" href="https://github.com/hanenao/meetrec/releases/latest">ダウンロード</a>
+        <a class="text-link" href="#install">Homebrew で入れる</a>
+      </div>
+      <p class="note">macOS 14.2 以降・Apple Silicon 搭載の Mac</p>
+    </div>
+  </section>
+
+  <section class="tracks-section wrap" aria-labelledby="tracks-title">
+    <div class="tracks" id="tracks">
+      <div class="lane" data-track="self">
+        <p class="lane-label"><b>自分</b><span>マイク</span></p>
+        <div class="bars" aria-hidden="true"></div>
+      </div>
+      <div class="lane" data-track="other">
+        <p class="lane-label"><b>相手</b><span>Mac から出る音</span></p>
+        <div class="bars" aria-hidden="true"></div>
+      </div>
+      <ol class="lines">
+        <li data-track="self"><b>自分</b><span>公開は来週の火曜でどうでしょう？</span></li>
+        <li data-track="other"><b>田中</b><span>火曜で大丈夫です。前日に一度だけ、通しで確認させてください。</span></li>
+        <li data-track="other"><b>佐藤</b><span>読み上げの確認は、水曜までに終わります。</span></li>
+        <li data-track="self"><b>自分</b><span>では、それでいきましょう。</span></li>
+      </ol>
+      <button class="replay" type="button" hidden>もう一度見る</button>
+    </div>
+    <div class="tracks-copy">
+      <h2 id="tracks-title">自分と相手を、<wbr>別々に録音します</h2>
+      <p>マイクの音と Mac から出る音を、2 つのファイルに分けて録ります。自分の発言は録音の時点で決まるので、声で見分けるのは相手側だけです。相手の声も人ごとに分け、名前を付けた人は次の会議から自動で見分けます。</p>
+    </div>
+  </section>
+
+  <section class="feature wrap" aria-labelledby="minutes-title">
+    <div class="feature-copy">
+      <h2 id="minutes-title">決まったことと、<wbr>次にやることを残す</h2>
+      <p>文字起こしから、概要・決定事項・担当と期限をまとめます。やることにはチェック欄が付き、終わったらその場で印を付けられます。形式はテンプレートで変えられます。</p>
+    </div>
+    <figure class="shot shot-main">
+      <picture>
+        <source srcset="images/summary-dark.webp" media="(prefers-color-scheme: dark)">
+        <img src="images/summary-light.webp" width="2320" height="1480" alt="議事録の画面。概要、決定事項、担当者と期限の付いたネクストアクションが並んでいる。">
+      </picture>
+    </figure>
+  </section>
+
+  <section class="pair wrap">
+    <article>
+      <figure class="shot shot-crop">
+        <picture>
+          <source srcset="images/transcript-dark.webp" media="(prefers-color-scheme: dark)">
+          <img src="images/transcript-light.webp" width="2320" height="1480" loading="lazy" alt="文字起こしの画面。再生中の発言に色が付いている。">
+        </picture>
+      </figure>
+      <h2>聞き返しながら読む</h2>
+      <p>再生に合わせて、今の発言に色が付きます。時刻を押すと、その発言から再生します。速さは 0.75 倍から 2 倍まで変えられ、自分か相手の声だけを聞くこともできます。</p>
+    </article>
+    <article>
+      <figure class="shot shot-crop shot-search">
+        <picture>
+          <source srcset="images/search-dark.webp" media="(prefers-color-scheme: dark)">
+          <img src="images/search-light.webp" width="2320" height="1480" loading="lazy" alt="「公開」で検索した画面。一致した発言の語に色が付き、4 件中 1 件目と表示されている。">
+        </picture>
+      </figure>
+      <h2>言葉から会議を探す</h2>
+      <p>会議名、議事録、発言をまとめて検索します。会議を開くと、一致した発言まで移動します。社名や製品名を登録しておくと、間違いやすい表記を自動で直します。</p>
+    </article>
+  </section>
+
+  <section class="live wrap" aria-labelledby="live-title">
+    <figure class="shot shot-live">
+      <picture>
+        <source srcset="images/recording-dark.webp" media="(prefers-color-scheme: dark)">
+        <img src="images/recording-light.webp" width="2320" height="1480" loading="lazy" alt="録音中の画面。自分と相手の音量の動きと、話したそばから増える文字起こしが表示されている。">
+      </picture>
+    </figure>
+    <div>
+      <h2 id="live-title">会議の途中でも<wbr>読める</h2>
+      <p>「録音中の速報」をオンにすると、話したそばから文字になります。少し席を外しても、流れを追えます。日本語の会議で使えます。</p>
+      <p class="note">速報は最初はオフです。オンの間は、メモリを約 1.6GB 使います。</p>
+    </div>
+  </section>
+
+  <section class="data" id="data" aria-labelledby="data-title">
+    <div class="wrap">
+      <h2 id="data-title">Mac の外に出るもの、<wbr>出ないもの</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th scope="col">データ</th><th scope="col">扱い</th></tr>
+          </thead>
+          <tbody>
+            <tr><th scope="row">録音した音声</th><td><b class="stay">外に出ません</b>Mac に保存します。処理のあとに自動で消す設定もあります。</td></tr>
+            <tr><th scope="row">文字起こしと話者の判別</th><td><b class="stay">外に出ません</b>Mac の中のモデルで処理します。</td></tr>
+            <tr><th scope="row">相手の声の特徴</th><td><b class="stay">外に出ません</b>次の会議で見分けるために、Mac に保存します。</td></tr>
+            <tr><th scope="row">議事録</th><td><b class="choose">選べます</b>Ollama か LM Studio なら Mac の中だけで作れます。Claude、OpenAI、Gemini などを選ぶと、文字起こしの文章をそのサービスに送ります。</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>AI を設定しなくても使えます。その場合は、指示文の付いた全文をコピーして、ふだん使っている AI に貼り付けてください。書き出しは Markdown で、Obsidian の保管庫にも保存できます。</p>
+    </div>
+  </section>
+
+  <section class="models wrap" aria-labelledby="models-title">
+    <div>
+      <h2 id="models-title">会議の言語で<wbr>モデルを選ぶ</h2>
+      <p>モデルは最初の画面からダウンロードします。話者の判別には、ほかに約 60MB のモデルを使います。</p>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th scope="col">言語</th><th scope="col">モデル</th><th scope="col" class="num">サイズ</th></tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">日本語</th><td>Haas-ja-v1.5</td><td class="num">約 700MB</td></tr>
+          <tr><th scope="row">英語・欧州の言語</th><td>Parakeet TDT v3</td><td class="num">約 650MB</td></tr>
+          <tr><th scope="row">多言語</th><td>Whisper large-v3-turbo</td><td class="num">約 1.6GB</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="install wrap" id="install" aria-labelledby="install-title">
+    <h2 id="install-title">インストール</h2>
+    <div class="install-grid">
+      <div>
+        <div class="command">
+          <code id="brew">brew install --cask hanenao/tap/meetrec</code>
+          <button type="button" data-copy="brew" hidden>コピー</button>
+        </div>
+        <p>Homebrew を使わない場合は、<a href="https://github.com/hanenao/meetrec/releases/latest">最新のリリース</a>から <code>.dmg</code> をダウンロードしてください。</p>
+      </div>
+      <ol class="steps">
+        <li><b>アプリを開く</b>Apple の公証を受けていないため、初めて開くときに警告が出ます。「システム設定」の「プライバシーとセキュリティ」で「このまま開く」を選んでください。</li>
+        <li><b>準備を済ませる</b>最初の画面の一覧に沿って、マイクを許可し、モデルをダウンロードします。</li>
+        <li><b>録音を始める</b>「録音を開始」を押すか、<kbd>⌘</kbd><kbd>⇧</kbd><kbd>R</kbd> を押します。初めての録音では、システム音声の録音の許可も求められます。</li>
+      </ol>
+    </div>
+    <div class="notes">
+      <h3>使う前に</h3>
+      <ul>
+        <li>録音する前に、参加者の同意を得てください。</li>
+        <li>スピーカーで聞くと相手の声がマイクにも入るため、イヤホンを勧めます。</li>
+        <li>メモリは 16GB 以上を勧めます。8GB の Mac では、録音中の速報をオフにして使ってください。</li>
+      </ul>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer wrap">
+  <p>画面の会議と人名は架空のものです。</p>
+  <nav aria-label="フッター">
+    <a href="https://github.com/hanenao/meetrec">ソースコード</a>
+    <a href="https://github.com/hanenao/meetrec/releases">リリース</a>
+    <a href="https://github.com/hanenao/meetrec/issues">不具合の報告</a>
+  </nav>
+</footer>
+</body>
+</html>
