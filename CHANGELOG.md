@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.1.3](https://github.com/hanenao/meetrec/compare/v0.1.2...v0.1.3) - 2027-01-02
+
+### Other Changes
+- feat: 紹介ページを検索で見つけやすくする by @hanenao in https://github.com/hanenao/meetrec/pull/9
+- chore: Google Search Console の確認用ファイルを追加 by @hanenao in https://github.com/hanenao/meetrec/pull/11
+
 ## [v0.1.2](https://github.com/hanenao/meetrec/compare/v0.1.1...v0.1.2) - 2027-01-02
 
 ### Other Changes
