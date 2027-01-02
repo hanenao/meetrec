@@ -225,6 +225,10 @@ struct MeetingDetailView: View {
                 .font(.caption)
                 .lineLimit(3)
             Spacer()
+            if ChatGPTClient.isUsageLimitMessage(message) {
+                Link("使用量を確認", destination: ChatGPTClient.usageSettingsURL)
+                    .font(.callout)
+            }
             Button(meeting.retryStage.retryLabel) {
                 retryFailedStage()
             }

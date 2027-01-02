@@ -180,21 +180,31 @@ public final class AppState: ObservableObject {
     enum SummarySetup {
         case notChosen
         case missingAPIKey(LLMProfile)
-        case missingAntCommand(LLMProfile)
+        case missingCommand(LLMProfile, name: String)
+        case notSignedIn(LLMProfile)
         case ready(LLMProfile)
     }
 
     var summarySetup: SummarySetup {
         guard let profile = settings.activeLLMProfile else { return .notChosen }
-        if profile.providerType == .anthropicAntCLI {
+        switch profile.providerType {
+        case .anthropicAntCLI:
             let isFound = AntBinaryLocator.resolveBinaryURL(overridePath: profile.antBinaryPathOverride) != nil
-            return isFound ? .ready(profile) : .missingAntCommand(profile)
+            return isFound ? .ready(profile) : .missingCommand(profile, name: "ant")
+        case .claudeCode:
+            let isFound = ClaudeCodeClient.resolveBinaryURL(overridePath: profile.claudeBinaryPathOverride) != nil
+            return isFound ? .ready(profile) : .missingCommand(profile, name: "claude")
+        case .chatGPTPlan:
+            return isSignedInToChatGPT ? .ready(profile) : .notSignedIn(profile)
+        case .openAICompatible, .anthropic:
+            if profile.requiresAPIKey && !secretStore.hasSecret(account: profile.keychainAccount) {
+                return .missingAPIKey(profile)
+            }
+            return .ready(profile)
         }
-        if profile.requiresAPIKey && !secretStore.hasSecret(account: profile.keychainAccount) {
-            return .missingAPIKey(profile)
-        }
-        return .ready(profile)
     }
+
+    var isSignedInToChatGPT: Bool { secretStore.hasSecret(account: ChatGPTClient.tokensSecretAccount) }
 
     /// macOS offers no way to ask for this permission's state, so go by what earlier recordings contain.
     var hasHeardSystemAudio: Bool {

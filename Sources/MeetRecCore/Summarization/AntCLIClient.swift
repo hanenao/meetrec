@@ -24,27 +24,7 @@ public enum AntCLIClientError: Error, LocalizedError {
 
 public enum AntBinaryLocator {
     public static func resolveBinaryURL(overridePath: String? = nil) -> URL? {
-        let fm = FileManager.default
-        var candidates: [String] = []
-        if let overridePath, !overridePath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            candidates.append((overridePath as NSString).expandingTildeInPath)
-        }
-        candidates.append("/opt/homebrew/bin/ant")
-        candidates.append("/usr/local/bin/ant")
-        candidates.append((NSHomeDirectory() as NSString).appendingPathComponent(".local/bin/ant"))
-
-        if let pathEnv = ProcessInfo.processInfo.environment["PATH"] {
-            for dir in pathEnv.split(separator: ":") {
-                candidates.append(String(dir) + "/ant")
-            }
-        }
-
-        for path in candidates {
-            if fm.isExecutableFile(atPath: path) {
-                return URL(fileURLWithPath: path)
-            }
-        }
-        return nil
+        CommandLocator.resolve("ant", overridePath: overridePath)
     }
 }
 
@@ -191,12 +171,14 @@ public struct AntCLIClient: Sendable {
         executableURL: URL,
         arguments: [String],
         stdinData: Data?,
-        timeoutSeconds: TimeInterval
+        timeoutSeconds: TimeInterval,
+        currentDirectoryURL: URL? = nil
     ) async throws -> CLIOutput {
         try await withCheckedThrowingContinuation { continuation in
             let process = Process()
             process.executableURL = executableURL
             process.arguments = arguments
+            process.currentDirectoryURL = currentDirectoryURL
 
             // Ensure Homebrew paths are present even when launched as a Finder / Dock .app bundle
             var env = ProcessInfo.processInfo.environment

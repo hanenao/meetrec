@@ -37,13 +37,19 @@ public struct OpenAICompatibleClient: Sendable {
 
     private let session: HTTPSessionProtocol
     private let antClient: AntCLIClient
+    private let chatGPTClient: ChatGPTClient
+    private let claudeCodeClient: ClaudeCodeClient
 
     public init(
         session: HTTPSessionProtocol = URLSession.shared,
-        antClient: AntCLIClient = AntCLIClient()
+        antClient: AntCLIClient = AntCLIClient(),
+        chatGPTClient: ChatGPTClient = .shared,
+        claudeCodeClient: ClaudeCodeClient = ClaudeCodeClient()
     ) {
         self.session = session
         self.antClient = antClient
+        self.chatGPTClient = chatGPTClient
+        self.claudeCodeClient = claudeCodeClient
     }
 
     public func buildChatRequest(
@@ -54,14 +60,14 @@ public struct OpenAICompatibleClient: Sendable {
         maxTokensOverride: Int? = nil
     ) throws -> URLRequest {
         switch profile.providerType {
-        case .openAICompatible:
+        case .openAICompatible, .chatGPTPlan:
             return try buildOpenAIRequest(
                 profile: profile,
                 apiKey: apiKey,
                 systemPrompt: systemPrompt,
                 userPrompt: userPrompt
             )
-        case .anthropic, .anthropicAntCLI:
+        case .anthropic, .anthropicAntCLI, .claudeCode:
             return try buildAnthropicRequest(
                 profile: profile,
                 apiKey: apiKey,
@@ -161,67 +167,76 @@ public struct OpenAICompatibleClient: Sendable {
         profile: LLMProfile,
         apiKey: String?
     ) async throws -> String {
-        let userPrompt = PromptTemplates.renderUserPrompt(template: template, meeting: meeting)
-        if profile.providerType == .anthropicAntCLI {
-            return try await antClient.createMessage(
-                profile: profile,
-                systemPrompt: template.systemPrompt,
-                userPrompt: userPrompt
-            )
-        }
-
-        let request = try buildChatRequest(
+        let text = try await reply(
             profile: profile,
             apiKey: apiKey,
             systemPrompt: template.systemPrompt,
-            userPrompt: userPrompt
+            userPrompt: PromptTemplates.renderUserPrompt(template: template, meeting: meeting)
         )
-
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse else {
-            throw LLMClientError.decodingError("HTTP レスポンスではありません。")
-        }
-
-        guard (200...299).contains(http.statusCode) else {
-            let body = String(data: data, encoding: .utf8) ?? ""
-            throw LLMClientError.httpError(statusCode: http.statusCode, body: body)
-        }
-
-        let content = try Self.extractContent(from: data, providerType: profile.providerType)
-        let stripped = Self.stripThinkTags(content).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !stripped.isEmpty else {
+        guard !text.isEmpty else {
             throw LLMClientError.emptyResponse
         }
-        return stripped
+        return text
     }
 
     public func testConnection(profile: LLMProfile, apiKey: String?) async throws -> String {
-        if profile.providerType == .anthropicAntCLI {
-            return try await antClient.createMessage(
-                profile: profile,
-                systemPrompt: "You are a connectivity check helper.",
-                userPrompt: "Reply with OK only.",
-                maxTokensOverride: 64
-            )
-        }
-
-        let request = try buildChatRequest(
+        try await reply(
             profile: profile,
             apiKey: apiKey,
             systemPrompt: "You are a connectivity check helper.",
             userPrompt: "Reply with OK only.",
             maxTokensOverride: 64
         )
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse else {
-            throw LLMClientError.decodingError("HTTP レスポンスではありません。")
+    }
+
+    private func reply(
+        profile: LLMProfile,
+        apiKey: String?,
+        systemPrompt: String,
+        userPrompt: String,
+        maxTokensOverride: Int? = nil
+    ) async throws -> String {
+        let content: String
+        switch profile.providerType {
+        case .chatGPTPlan:
+            content = try await chatGPTClient.createMessage(
+                model: profile.model,
+                systemPrompt: systemPrompt,
+                userPrompt: userPrompt,
+                timeoutSeconds: profile.timeoutSeconds
+            )
+        case .claudeCode:
+            content = try await claudeCodeClient.createMessage(
+                profile: profile,
+                systemPrompt: systemPrompt,
+                userPrompt: userPrompt
+            )
+        case .anthropicAntCLI:
+            content = try await antClient.createMessage(
+                profile: profile,
+                systemPrompt: systemPrompt,
+                userPrompt: userPrompt,
+                maxTokensOverride: maxTokensOverride
+            )
+        case .openAICompatible, .anthropic:
+            let request = try buildChatRequest(
+                profile: profile,
+                apiKey: apiKey,
+                systemPrompt: systemPrompt,
+                userPrompt: userPrompt,
+                maxTokensOverride: maxTokensOverride
+            )
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse else {
+                throw LLMClientError.decodingError("HTTP レスポンスではありません。")
+            }
+            guard (200...299).contains(http.statusCode) else {
+                let body = String(data: data, encoding: .utf8) ?? ""
+                throw LLMClientError.httpError(statusCode: http.statusCode, body: body)
+            }
+            content = try Self.extractContent(from: data, providerType: profile.providerType)
         }
-        guard (200...299).contains(http.statusCode) else {
-            let body = String(data: data, encoding: .utf8) ?? ""
-            throw LLMClientError.httpError(statusCode: http.statusCode, body: body)
-        }
-        let reply = try Self.extractContent(from: data, providerType: profile.providerType)
-        return Self.stripThinkTags(reply).trimmingCharacters(in: .whitespacesAndNewlines)
+        return Self.stripThinkTags(content).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     public func chatCompletionsURL(from rawBaseURL: String) throws -> URL {
@@ -276,7 +291,7 @@ public struct OpenAICompatibleClient: Sendable {
         providerType: LLMProviderType = .openAICompatible
     ) throws -> String {
         switch providerType {
-        case .openAICompatible:
+        case .openAICompatible, .chatGPTPlan:
             let decoded: ChatCompletionResponse
             do {
                 decoded = try JSONDecoder().decode(ChatCompletionResponse.self, from: data)
@@ -292,7 +307,7 @@ public struct OpenAICompatibleClient: Sendable {
             }
             return text
 
-        case .anthropic, .anthropicAntCLI:
+        case .anthropic, .anthropicAntCLI, .claudeCode:
             let decoded: AnthropicMessagesResponse
             do {
                 decoded = try JSONDecoder().decode(AnthropicMessagesResponse.self, from: data)

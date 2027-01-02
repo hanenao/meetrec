@@ -174,6 +174,9 @@ struct MainContentView: View {
                 set: { if !$0 { appState.errorMessage = nil } }
             )
         ) {
+            if ChatGPTClient.isUsageLimitMessage(appState.errorMessage ?? "") {
+                Button("使用量を確認") { NSWorkspace.shared.open(ChatGPTClient.usageSettingsURL) }
+            }
             Button("OK", role: .cancel) {
                 appState.errorMessage = nil
             }

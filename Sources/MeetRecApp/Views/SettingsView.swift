@@ -60,7 +60,7 @@ private struct SettingsField: View {
     }
 }
 
-private struct SettingsLabel: View {
+struct SettingsLabel: View {
     let title: String
     var help: String?
 
@@ -540,6 +540,8 @@ private struct AISettingsTab: View {
 
     private var addMenu: some View {
         Menu {
+            Button("ChatGPT（プラン）") { add(.chatGPTPlan()) }
+            Button("Claude（claude コマンド）") { add(.claudeCode()) }
             Button("Claude（ant コマンドでログイン）") {
                 add(
                     LLMProfile(
@@ -631,16 +633,23 @@ private struct AIProfileForm: View {
                         }
                     }
                     .onChange(of: profile.providerType) { _, newType in
-                        profile.requiresAPIKey = (newType != .anthropicAntCLI)
+                        profile.requiresAPIKey = newType.canUseAPIKey
                         if newType == .anthropic && profile.baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             profile.baseURL = "https://api.anthropic.com/v1"
                         }
                     }
                 }
-                field("モデル", prompt: "例: qwen3:8b", text: $profile.model)
-                if profile.providerType == .anthropicAntCLI {
+                if profile.providerType != .chatGPTPlan {
+                    field("モデル", prompt: modelPrompt, text: $profile.model)
+                }
+                switch profile.providerType {
+                case .chatGPTPlan:
+                    ChatGPTConnection(model: $profile.model)
+                case .claudeCode:
+                    claudeStatus
+                case .anthropicAntCLI:
                     antStatus
-                } else {
+                case .openAICompatible, .anthropic:
                     field("接続先の URL", prompt: "https://", text: $profile.baseURL)
                     Toggle("API キーを使う", isOn: $profile.requiresAPIKey)
                     if profile.requiresAPIKey {
@@ -660,7 +669,7 @@ private struct AIProfileForm: View {
                 }
                 HStack(spacing: 8) {
                     Button("接続を確認", action: testConnection)
-                        .disabled(isBusy)
+                        .disabled(isBusy || (profile.providerType == .chatGPTPlan && !appState.isSignedInToChatGPT))
                     if isBusy {
                         ProgressView().controlSize(.small)
                     }
@@ -682,7 +691,7 @@ private struct AIProfileForm: View {
                         Toggle(isOn: $profile.disableThinking) {
                             SettingsLabel(title: "考える過程を省く", help: "Qwen3 などで、議事録に考える過程が混ざるときにオンにします。")
                         }
-                    } else {
+                    } else if profile.providerType == .anthropic || profile.providerType == .anthropicAntCLI {
                         Stepper(value: $profile.maxTokens, in: 512...16384, step: 512) {
                             LabeledContent("議事録の長さの上限", value: "\(profile.maxTokens) トークン")
                         }
@@ -690,6 +699,9 @@ private struct AIProfileForm: View {
                     if profile.providerType == .anthropicAntCLI {
                         field("ant のプロファイル", prompt: "使用中のもの", text: $profile.antProfileName.orEmpty)
                         field("ant コマンドの場所", prompt: "自動", text: $profile.antBinaryPathOverride.orEmpty)
+                    }
+                    if profile.providerType == .claudeCode {
+                        field("claude コマンドの場所", prompt: "自動", text: $profile.claudeBinaryPathOverride.orEmpty)
                     }
                 }
             }
@@ -728,6 +740,32 @@ private struct AIProfileForm: View {
                 }
             }
             .disabled(isBusy)
+        }
+    }
+
+    private var modelPrompt: String {
+        switch profile.providerType {
+        case .claudeCode: return "例: sonnet"
+        case .anthropic, .anthropicAntCLI: return "例: claude-sonnet-5-6"
+        case .openAICompatible, .chatGPTPlan: return "例: qwen3:8b"
+        }
+    }
+
+    @ViewBuilder
+    private var claudeStatus: some View {
+        if ClaudeCodeClient.resolveBinaryURL(overridePath: profile.claudeBinaryPathOverride) == nil {
+            SettingsWarning(message: "claude コマンドが見つかりません。Claude Code をインストールし、ターミナルで claude auth login を実行してください。")
+        } else {
+            LabeledContent {
+                Button("ログイン状態を確認") {
+                    run("確認しています...") {
+                        try await ClaudeCodeClient().status(overridePath: $0.claudeBinaryPathOverride).summary
+                    }
+                }
+                .disabled(isBusy)
+            } label: {
+                SettingsLabel(title: "Claude Code", help: "この Mac の Claude Code に、いまのログインのまま議事録を頼みます。")
+            }
         }
     }
 

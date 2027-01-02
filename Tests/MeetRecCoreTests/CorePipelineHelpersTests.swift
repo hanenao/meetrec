@@ -125,7 +125,7 @@ struct CorePipelineHelpersTests {
             baseURL: "https://api.anthropic.com/v1",
             model: "claude-sonnet-5-6"
         )
-        #expect(claude.supportedProviderTypes == [.anthropicAntCLI, .anthropic])
+        #expect(claude.supportedProviderTypes == [.claudeCode, .anthropicAntCLI, .anthropic])
 
         let gemini = LLMProfile(
             name: "Gemini (OpenAI互換 / BYOK)",
