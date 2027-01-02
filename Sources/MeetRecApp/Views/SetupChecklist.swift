@@ -236,7 +236,7 @@ private struct SummarySetupRow: View {
     private var state: SetupState {
         switch appState.summarySetup {
         case .notChosen: return .optional
-        case .missingAPIKey, .missingAntCommand: return .needed
+        case .missingAPIKey, .missingCommand, .notSignedIn: return .needed
         case .ready: return .done
         }
     }
@@ -247,8 +247,10 @@ private struct SummarySetupRow: View {
             return "文字起こしを要約して議事録にします。使わなくても文字起こしはできます。"
         case .missingAPIKey(let profile):
             return "\(profile.name) の API キーを入力してください。"
-        case .missingAntCommand(let profile):
-            return "\(profile.name) に必要な ant コマンドが見つかりません。"
+        case .missingCommand(let profile, let name):
+            return "\(profile.name) に必要な \(name) コマンドが見つかりません。"
+        case .notSignedIn(let profile):
+            return "\(profile.name) を使うにはログインしてください。"
         case .ready(let profile):
             return profile.isLocal
                 ? "\(profile.name)（\(profile.model)）を使います。"

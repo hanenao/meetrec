@@ -109,6 +109,10 @@ public enum LLMProviderType: String, Codable, Sendable, CaseIterable, Identifiab
     case openAICompatible
     case anthropic
     case anthropicAntCLI
+    /// The user's own ChatGPT plan, through "Sign in with ChatGPT".
+    case chatGPTPlan
+    /// The `claude` command the user has installed and signed in to.
+    case claudeCode
 
     public var id: String { rawValue }
 
@@ -120,6 +124,18 @@ public enum LLMProviderType: String, Codable, Sendable, CaseIterable, Identifiab
             return "API キー"
         case .anthropicAntCLI:
             return "ant コマンドでログイン（API キー不要）"
+        case .chatGPTPlan:
+            return "ChatGPT のプラン（API キー不要）"
+        case .claudeCode:
+            return "claude コマンド（API キー不要）"
+        }
+    }
+
+    /// Whether the service is called with an API key kept by MeetRec.
+    public var canUseAPIKey: Bool {
+        switch self {
+        case .openAICompatible, .anthropic: return true
+        case .anthropicAntCLI, .chatGPTPlan, .claudeCode: return false
         }
     }
 }
@@ -140,6 +156,8 @@ public struct LLMProfile: Codable, Sendable, Identifiable, Equatable {
     public var antProfileName: String?
     /// Optional explicit path to the `ant` CLI binary.
     public var antBinaryPathOverride: String?
+    /// Optional explicit path to the `claude` command.
+    public var claudeBinaryPathOverride: String?
 
     public init(
         id: UUID = UUID(),
@@ -153,7 +171,8 @@ public struct LLMProfile: Codable, Sendable, Identifiable, Equatable {
         timeoutSeconds: TimeInterval = 180,
         temperature: Double = 0.2,
         antProfileName: String? = nil,
-        antBinaryPathOverride: String? = nil
+        antBinaryPathOverride: String? = nil,
+        claudeBinaryPathOverride: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -167,6 +186,7 @@ public struct LLMProfile: Codable, Sendable, Identifiable, Equatable {
         self.temperature = temperature
         self.antProfileName = antProfileName
         self.antBinaryPathOverride = antBinaryPathOverride
+        self.claudeBinaryPathOverride = claudeBinaryPathOverride
     }
 
     public init(from decoder: Decoder) throws {
@@ -183,13 +203,14 @@ public struct LLMProfile: Codable, Sendable, Identifiable, Equatable {
             self.providerType = .openAICompatible
         }
         self.model = try c.decode(String.self, forKey: .model)
-        self.requiresAPIKey = try c.decodeIfPresent(Bool.self, forKey: .requiresAPIKey) ?? (self.providerType != .anthropicAntCLI)
+        self.requiresAPIKey = try c.decodeIfPresent(Bool.self, forKey: .requiresAPIKey) ?? self.providerType.canUseAPIKey
         self.disableThinking = try c.decodeIfPresent(Bool.self, forKey: .disableThinking) ?? false
         self.maxTokens = try c.decodeIfPresent(Int.self, forKey: .maxTokens) ?? 4096
         self.timeoutSeconds = try c.decodeIfPresent(TimeInterval.self, forKey: .timeoutSeconds) ?? 180
         self.temperature = try c.decodeIfPresent(Double.self, forKey: .temperature) ?? 0.2
         self.antProfileName = try c.decodeIfPresent(String.self, forKey: .antProfileName)
         self.antBinaryPathOverride = try c.decodeIfPresent(String.self, forKey: .antBinaryPathOverride)
+        self.claudeBinaryPathOverride = try c.decodeIfPresent(String.self, forKey: .claudeBinaryPathOverride)
     }
 
     public var keychainAccount: String {
@@ -197,17 +218,20 @@ public struct LLMProfile: Codable, Sendable, Identifiable, Equatable {
     }
 
     /// Returns only the API / auth modes supported by this LLM provider profile.
-    /// Anthropic-specific modes (`ant` CLI auth & Messages API) are only offered for Claude/Anthropic profiles.
+    /// Modes that only work with one company's models are only offered for that company's profiles.
     public var supportedProviderTypes: [LLMProviderType] {
         let lowerURL = baseURL.lowercased()
         let lowerName = name.lowercased()
         let isOpenRouter = lowerURL.contains("openrouter.ai") || lowerName.contains("openrouter")
         let isAnthropicNative =
             !isOpenRouter
-            && (providerType == .anthropic || providerType == .anthropicAntCLI || lowerURL.contains("anthropic.com") || lowerName.contains("claude")
+            && ([.anthropic, .anthropicAntCLI, .claudeCode].contains(providerType) || lowerURL.contains("anthropic.com") || lowerName.contains("claude")
                 || lowerName.contains("anthropic"))
         if isAnthropicNative {
-            return [.anthropicAntCLI, .anthropic]
+            return [.claudeCode, .anthropicAntCLI, .anthropic]
+        }
+        if providerType == .chatGPTPlan || URL(string: baseURL)?.host()?.lowercased() == "api.openai.com" {
+            return [.chatGPTPlan, .openAICompatible]
         }
         return [.openAICompatible]
     }
@@ -218,6 +242,31 @@ public struct LLMProfile: Codable, Sendable, Identifiable, Equatable {
             return false
         }
         return ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host)
+    }
+
+    /// The model is chosen from the account's own list after signing in.
+    public static func chatGPTPlan(id: UUID = UUID()) -> LLMProfile {
+        LLMProfile(
+            id: id,
+            name: "ChatGPT（プラン）",
+            providerType: .chatGPTPlan,
+            baseURL: "https://api.openai.com/v1",
+            model: "",
+            requiresAPIKey: false,
+            timeoutSeconds: 300
+        )
+    }
+
+    public static func claudeCode(id: UUID = UUID()) -> LLMProfile {
+        LLMProfile(
+            id: id,
+            name: "Claude（claude コマンド）",
+            providerType: .claudeCode,
+            baseURL: "https://api.anthropic.com/v1",
+            model: "sonnet",
+            requiresAPIKey: false,
+            timeoutSeconds: 300
+        )
     }
 
     public static let defaultPresets: [LLMProfile] = [
@@ -239,6 +288,8 @@ public struct LLMProfile: Codable, Sendable, Identifiable, Equatable {
             disableThinking: true,
             timeoutSeconds: 240
         ),
+        chatGPTPlan(id: UUID(uuidString: "11111111-1111-1111-1111-111111111108")!),
+        claudeCode(id: UUID(uuidString: "11111111-1111-1111-1111-111111111109")!),
         LLMProfile(
             id: UUID(uuidString: "11111111-1111-1111-1111-111111111107")!,
             name: "Claude（ant コマンド）",
@@ -261,7 +312,7 @@ public struct LLMProfile: Codable, Sendable, Identifiable, Equatable {
         ),
         LLMProfile(
             id: UUID(uuidString: "11111111-1111-1111-1111-111111111103")!,
-            name: "OpenAI",
+            name: "OpenAI（API キー）",
             baseURL: "https://api.openai.com/v1",
             model: "gpt-4.1-mini",
             requiresAPIKey: true,

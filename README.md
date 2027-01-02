@@ -24,7 +24,7 @@ Zoom / Google Meet / Microsoft Teams などの会議で使えます。会議に�
 - **Mac の中で文字起こし**: 会議の言語に合わせて 3 つのモデルから選べます。
 - **話者の判別**: 相手側の声を人ごとに分けます。名前の変更、話者の統合、発言ごとの変更ができます。名前を付けた人の声の特徴を Mac に保存し、次の会議から自動で名前を付けます。
 - **録音中の速報**（日本語のみ・既定はオフ）: 話したそばから文字起こしを表示します。正式な文字起こしは録音の終了後に作ります。
-- **議事録の作成**: Claude、OpenAI、Gemini、OpenRouter のほか、Ollama と LM Studio を使えば議事録も Mac の中だけで作れます。形式はテンプレートで変えられます。AI を設定しない場合は、プロンプト付きの全文をコピーして、ほかの AI に貼り付けられます。
+- **議事録の作成**: Claude、OpenAI、Gemini、OpenRouter のほか、Ollama と LM Studio を使えば議事録も Mac の中だけで作れます。ChatGPT のプランや、インストール済みの Claude Code も使えます（[詳しく](#サブスクで議事録を作る)）。形式はテンプレートで変えられます。AI を設定しない場合は、プロンプト付きの全文をコピーして、ほかの AI に貼り付けられます。
 - **聞き返しと検索**: 再生に合わせて発言を強調します。会議名・議事録・発言を検索し、一致した発言に移動できます。
 - **用語の登録**: 社名や製品名など、間違いやすい表記を登録すると自動で直します。
 - **書き出し**: Markdown で保存できます。Obsidian の Vault への保存と、デイリーノートへの追記にも対応します。
@@ -86,11 +86,22 @@ make run
 | 再生・一時停止 | スペース / `⌥⌘P` |
 | 10 秒戻る / 進む | `⌥⌘←` / `⌥⌘→` |
 
+## サブスクで議事録を作る
+
+API キーの代わりに、契約中のプランで議事録を作れます。設定の「AI」で選びます。一覧にない場合は「+」から追加してください。
+
+| | 準備 | 使うもの |
+| :--- | :--- | :--- |
+| **ChatGPT（プラン）** | 「Continue with ChatGPT」を押し、ブラウザでログイン | ChatGPT のプランの利用枠。OpenAI のプレビュー機能のため、変わることがあります |
+| **Claude（claude コマンド）** | [Claude Code](https://code.claude.com/docs) をインストールし、ターミナルで `claude auth login` を実行 | Claude Code の現在のログイン。API キーでログインしている場合は API の料金がかかります |
+
+MeetRec は OpenAI と Anthropic のどちらとも提携していません。
+
 ## データの扱い
 
 - 録音、文字起こし、議事録、声の特徴は `~/Library/Application Support/MeetRec/` に保存します。
 - 外部の AI を選ぶと、議事録を作るときに文字起こしの内容をそのサービスに送ります。音声は送りません。設定画面で、AI ごとに外部へ送るかどうかを確認できます。
-- API キーは macOS のキーチェーンに保存します。
+- API キーと ChatGPT のログイン情報は、macOS のキーチェーンに保存します。Claude Code のログイン情報は読み取りません。
 - 上記のほかに、モデルと speech.cpp のダウンロードで通信します。
 
 ## 開発
@@ -115,5 +126,11 @@ make run
 
 `main` に変更が入ると、[tagpr](https://github.com/Songmu/tagpr) が次のリリース用の PR を作ります。その PR をマージすると、タグと GitHub Release が作られ、`.dmg` が添付されます。続けて [homebrew-tap](https://github.com/hanenao/homebrew-tap) の Cask も更新します。この更新には、書き込みができるトークンを `HOMEBREW_TAP_TOKEN` としてリポジトリの Secrets に登録しておく必要があります。上げるバージョンは、PR に `tagpr:minor` か `tagpr:major` のラベルを付けて変えられます。
 
+### 資料
+
 - [要件定義書](docs/required.md)
 - [技術・機能仕様書](docs/spec.md)
+
+## ライセンス
+
+[MIT](LICENSE)

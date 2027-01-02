@@ -17,7 +17,7 @@
 | **話者分離** | `FluidAudio` (CoreML / ANE) | `pyannote (speaker-diarization-community-1)` + `WeSpeaker` |
 | **LLM 連携** | `URLSession` (OpenAI Chat Completions 互換 API) | クラウド BYOK + Ollama / LM Studio 両対応 |
 | **データ保存** | SwiftData（または SQLite）＋ ローカルファイル（WAV / JSON / Markdown） | 1 会議 = 1 ディレクトリ管理 + メタデータ検索インデックス |
-| **シークレット** | macOS Keychain Services | LLM API キーの安全な保管 |
+| **シークレット** | macOS Keychain Services | LLM API キーと ChatGPT のログイン情報の安全な保管 |
 | **配布** | GitHub Releases（署名・公証済み `.dmg`） / Homebrew Cask | モデル非同梱で数十 MB に抑制 |
 
 ### 1.2 モジュール構成
@@ -200,6 +200,18 @@ public protocol TranscriptionEngine: Sendable {
 * **エンドポイント**: `{Base URL}/chat/completions`（POST / JSON、必要に応じてストリーミング表示対応）
 * **接続テスト機能**: 設定画面から疎通・認証・モデル存在を確認できるテストボタンを提供する。
 
+#### API キーを使わない接続
+
+* **ChatGPT のプラン** (`ChatGPTClient`): OpenAI の [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source)（オープンソースのローカルアプリ向け）を使う。
+  * ブラウザでログインし、`127.0.0.1` の一時的なポートで結果を受け取る（PKCE、`state`、`nonce`、ID トークンの署名を検証）。
+  * 議事録は Responses API で作る。`response.completed` が届かない応答は失敗として扱う。
+  * アクセストークンは期限の 1 分前から更新する。更新トークンは 1 回しか使えないため、同時の更新は 1 つにまとめる。
+  * ログアウトすると OpenAI 側の接続も解除する。ホスト ID とクライアント ID は次のログインのために残す。
+  * 使用量の上限に達したときは、ChatGPT の設定へのリンクを表示する。
+* **Claude Code** (`ClaudeCodeClient`): 利用者がインストールした `claude` を `-p` で実行する。
+  * 文字起こしは標準入力で渡す。ツール、フック、MCP サーバーは無効にし、空のフォルダで実行して、履歴も残さない。
+  * ログインの機能は持たず、認証情報にも触れない。プランと API キーのどちらを使うかは Claude Code の設定に従う。
+
 ### 5.2 テンプレート＆ワンクリックコピー
 * 組み込みテンプレート（編集・複製・新規作成可能）:
   1. **定例会議**: 概要 / 決定事項 / ネクストアクション（担当・期限） / 論点・課題
@@ -272,7 +284,7 @@ stt_engine: "Haas-ja-v1.5"
 | **マイク** | 許可済み / 未確認 / 拒否。アプリに戻ったときに再確認する | 許可を求める、またはシステム設定を開く |
 | **相手の声** | macOS に許可の状態を調べる方法がないため、過去の録音に相手の発言があれば確認済みとし、なければ「録音時に確認」とする | システム設定を開く |
 | **文字起こしのモデル** | 導入済み / 不足分の合計サイズ / 進み具合（サイズで重み付け） | 不足分をまとめてダウンロード |
-| **議事録を作る AI（任意）** | 未選択 / API キーや `ant` コマンドの不足 / 選択済み。接続できるかは調べない | AI を選ぶ（この Mac で処理するものと外部に送るものを分けて表示）、設定を開く |
+| **議事録を作る AI（任意）** | 未選択 / API キー、ログイン、コマンドの不足 / 選択済み。接続できるかは調べない | AI を選ぶ（この Mac で処理するものと外部に送るものを分けて表示）、設定を開く |
 
 ### 7.2 モデル管理画面
 * 各モデルの状態（未導入 / ダウンロード中 / 導入済み）、ファイルサイズ、保存先パス（Finder で開くボタン）を表示。
