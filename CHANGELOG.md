@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.1.2](https://github.com/hanenao/meetrec/compare/v0.1.1...v0.1.2) - 2027-01-02
+
+### Other Changes
+- feat: ChatGPT のプランと Claude Code で議事録を作れるようにする by @hanenao in https://github.com/hanenao/meetrec/pull/7
+
 ## [v0.1.1](https://github.com/hanenao/meetrec/compare/v0.1.0...v0.1.1) - 2027-01-01
 
 ### Other Changes
