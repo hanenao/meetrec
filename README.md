@@ -5,7 +5,7 @@
 <h1 align="center">MeetRec</h1>
 
 <p align="center">
-  オンライン会議を録音し、文字起こし・話者の判別・議事録の作成までを行う macOS アプリ
+  オンライン会議を録音し、文字起こし・話者の判別・議事録の作成までを行う、無料でオープンソースの macOS アプリ
 </p>
 
 Zoom / Google Meet / Microsoft Teams などの会議で使えます。会議にボットを参加させる必要も、BlackHole のような仮想オーディオドライバを入れる必要もありません。録音・文字起こし・話者の判別は、すべて Mac の中で処理します。
@@ -49,7 +49,7 @@ Zoom / Google Meet / Microsoft Teams などの会議で使えます。会議に�
 
 ## インストール
 
-最初のリリース以降は、Homebrew でインストールできます。
+Homebrew でインストールできます。
 
 ```bash
 brew install --cask hanenao/tap/meetrec
