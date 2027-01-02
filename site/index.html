@@ -3,12 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MeetRec — 会議の録音と文字起こしを Mac の中で</title>
-<meta name="description" content="Zoom・Google Meet・Teams などの会議を録音し、文字起こしと話者の判別を Mac の中だけで行う macOS アプリ。ボットも仮想オーディオドライバも使いません。">
+<title>MeetRec — Mac の会議録音・文字起こしアプリ（無料）</title>
+<meta name="description" content="Zoom・Google Meet・Teams の会議を録音し、文字起こしと話者の判別を Mac の中だけで行う無料の macOS アプリ。会議にボットを参加させず、議事録の作成までできます。オープンソース。">
 <link rel="canonical" href="https://hanenao.github.io/meetrec/">
 <meta property="og:type" content="website">
-<meta property="og:title" content="MeetRec — 会議の録音と文字起こしを Mac の中で">
-<meta property="og:description" content="ボットも仮想オーディオドライバも使わずに、会議を録音して文字起こしする macOS アプリ。">
+<meta property="og:site_name" content="MeetRec">
+<meta property="og:title" content="MeetRec — Mac の会議録音・文字起こしアプリ（無料）">
+<meta property="og:description" content="ボットも仮想オーディオドライバも使わずに、会議を録音して文字起こしする無料の macOS アプリ。">
 <meta property="og:url" content="https://hanenao.github.io/meetrec/">
 <meta property="og:image" content="https://hanenao.github.io/meetrec/images/og.png">
 <meta property="og:locale" content="ja_JP">
@@ -20,6 +21,23 @@
 <link rel="apple-touch-icon" href="images/icon-180.png">
 <link rel="stylesheet" href="style.css">
 <script src="main.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "MeetRec",
+  "description": "オンライン会議を録音し、文字起こしと話者の判別を Mac の中だけで行う macOS アプリ。",
+  "url": "https://hanenao.github.io/meetrec/",
+  "image": "https://hanenao.github.io/meetrec/images/og.png",
+  "applicationCategory": "BusinessApplication",
+  "operatingSystem": "macOS 14.2 以降（Apple Silicon）",
+  "downloadUrl": "https://github.com/hanenao/meetrec/releases/latest",
+  "license": "https://github.com/hanenao/meetrec/blob/main/LICENSE",
+  "sameAs": "https://github.com/hanenao/meetrec",
+  "inLanguage": "ja",
+  "offers": { "@type": "Offer", "price": 0, "priceCurrency": "JPY" }
+}
+</script>
 </head>
 <body>
 <a class="skip" href="#main">本文へ移動</a>
@@ -42,7 +60,7 @@
         <a class="button" href="https://github.com/hanenao/meetrec/releases/latest">ダウンロード</a>
         <a class="text-link" href="#install">Homebrew で入れる</a>
       </div>
-      <p class="note">macOS 14.2 以降・Apple Silicon 搭載の Mac</p>
+      <p class="note">無料・オープンソース<br>macOS 14.2 以降・Apple Silicon 搭載の Mac</p>
     </div>
   </section>
 
@@ -182,6 +200,36 @@
         <li>スピーカーで聞くと相手の声がマイクにも入るため、イヤホンを勧めます。</li>
         <li>メモリは 16GB 以上を勧めます。8GB の Mac では、録音中の速報をオフにして使ってください。</li>
       </ul>
+    </div>
+  </section>
+
+  <section class="faq wrap" id="faq" aria-labelledby="faq-title">
+    <h2 id="faq-title">よくある質問</h2>
+    <div class="faq-list">
+      <div>
+        <h3>無料で使えますか？</h3>
+        <p>はい。録音、文字起こし、話者の判別は無料で、時間や回数の制限もありません。議事録に外部の AI を選んだ場合は、そのサービスの料金がかかることがあります。</p>
+      </div>
+      <div>
+        <h3>Zoom、Google Meet、Teams のどれでも使えますか？</h3>
+        <p>使えます。Mac から出る音をそのまま録音するので、アプリでもブラウザでも、会議サービスごとの設定は要りません。</p>
+      </div>
+      <div>
+        <h3>会議の参加者にボットは表示されますか？</h3>
+        <p>表示されません。MeetRec は会議に参加せず、あなたの Mac の中で録音します。相手には録音していることが伝わらないので、始める前に同意を得てください。</p>
+      </div>
+      <div>
+        <h3>オフラインでも文字起こしできますか？</h3>
+        <p>できます。最初にモデルをダウンロードすれば、録音と文字起こしにインターネットは要りません。Ollama か LM Studio を使えば、議事録もオフラインで作れます。</p>
+      </div>
+      <div>
+        <h3>BlackHole などの設定は必要ですか？</h3>
+        <p>必要ありません。macOS の機能で Mac の音を録音します。初めて録音するときに、システム音声の録音を許可してください。</p>
+      </div>
+      <div>
+        <h3>Intel の Mac や Windows で使えますか？</h3>
+        <p>使えません。Apple Silicon（M1 以降）を搭載し、macOS 14.2 以降が入った Mac が必要です。</p>
+      </div>
     </div>
   </section>
 </main>

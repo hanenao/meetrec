@@ -153,6 +153,11 @@ kbd { display: inline-block; min-width: 1.7em; margin-right: 0.15em; padding: 0 
 .notes { display: grid; gap: 0.5rem 4rem; margin-top: 3rem; padding-top: 2rem; border-top: 1px solid var(--line); }
 .notes ul { padding-left: 1.2em; }
 
+/* Questions */
+.faq { margin-top: var(--gap-section); }
+.faq-list { display: grid; gap: 2rem 4rem; margin-top: 2rem; }
+.faq-list > div { display: grid; gap: 0.5rem; align-content: start; }
+
 @media (min-width: 56rem) {
   .hero { grid-template-columns: 1.35fr 1fr; }
   .hero h1 { font-size: min(6.3vw, 5rem); }
@@ -161,7 +166,7 @@ kbd { display: inline-block; min-width: 1.7em; margin-right: 0.15em; padding: 0 
   .lines { margin-left: 10.5rem; }
   .replay { position: absolute; right: 2rem; bottom: 2rem; }
   .tracks-copy, .feature-copy, .models, .install-grid, .notes { grid-template-columns: 1fr 1.35fr; }
-  .install-grid { grid-template-columns: 1fr 1fr; }
+  .install-grid, .faq-list { grid-template-columns: 1fr 1fr; }
   .pair { grid-template-columns: 1fr 1fr; }
   .live { grid-template-columns: 1.5fr 1fr; }
 }
